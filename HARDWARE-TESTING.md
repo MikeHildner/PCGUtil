@@ -7,10 +7,14 @@ things on the workstation itself:
 2. its interpretation of the references **matches ours** — every patch still recalls the same
    sound after an edit.
 
-**Status: every section is confirmed on hardware as of 2026-07-27** — §0–§20 are all green.
-Every write path this app ships has been round-tripped through the instrument, from the first
-set-list rename to timbre zones, drag reordering, deep merges, song retargeting,
-program-effect copies, and rule-based re-pointing.
+**Status: every write path is confirmed on hardware — §0–§20 are green, and §19's
+post-correction re-check closed 2026-08-07.** Everything this app writes has been
+round-tripped through the instrument, from the first set-list rename to timbre zones, drag
+reordering, deep merges, song retargeting, program-effect copies, and rule-based re-pointing.
+
+Outstanding: **§21, §22 and §23** — the read-only readouts (effect settings, program settings,
+the gig sheet). Nothing there writes to a file; what they need is a compare against the
+instrument's own screens.
 
 This file is the **internal tracker**: per-section Status lines record what has been verified
 on our own hardware, and items may reference patches from our sample file. The public,
@@ -237,7 +241,7 @@ same pair §4 rewrites in bulk.
       disappears and the .SNG download offer goes away, because the file is unchanged again.
 
 ## 19. Program effects into a combi (Copy From Program, offline)
-Status: **confirmed 2026-07-27, mechanism corrected 2026-07-31 — one re-check pending.**
+Status: **fully confirmed on hardware — six checks 2026-07-27, the post-correction re-check 2026-08-07.**
 The 2026-07-31 effect-parameter probe revealed that each slot's parameters sit 64 bytes
 BEFORE its header, so the original copy moved header/parameter pairs that were off by one
 slot — the effect types, routing, chains and placements were all right (what the six checks
@@ -245,7 +249,7 @@ verified), but a copied effect could carry a neighbor's knob settings, which lis
 didn't catch. The copy now moves each slot's header and its true parameter area as a pair
 (and the MFX/TFX regions were re-drawn to 912–1051 / 1052–1189, params + headers complete —
 including TFX2's, whose "missing" parameters turned out to live at 1120).
-- [ ] **Re-check (post-correction):** copy a program with a distinctively *set* effect
+- [x] **Re-check (post-correction):** copy a program with a distinctively *set* effect
       (e.g. an extreme EQ or a very long delay) onto a spare timbre, download, load: the
       copied effect's PARAMETER VALUES on the instrument's editor page match the source
       program's exactly — not just the effect name.
@@ -266,6 +270,15 @@ including TFX2's, whose "missing" parameters turned out to live at 1120).
 - [x] Clear an unused insert effect (✕ on the effects list), download, load: the slot is
       empty on the instrument and nothing else changed. The app refuses to clear a slot
       anything plays through — confirm the refusal names the timbre correctly.
+
+The 2026-08-07 re-check used INT-C #014 "Herbie's 'Butterfly' EP" — a Multi Mode
+Filter at cutoff 3 / resonance 72 chained into a Tape Echo at 934 ms, plus a Stereo
+Limiter at threshold −12 / attack 1 / release 1, three effects whose settings nothing
+else could plausibly be mistaken for. All three landed in the combi (packed to IFX1–3
+from the source's 1/2/12) with every value intact, and the chain came through in both
+directions that matter: the IFX1→IFX2 link survived the move, and **no link was invented
+between IFX2 and IFX3** — correct, because the source's echo never fed its limiter. A
+copier that simply chained consecutive slots would have failed exactly there.
 
 ## 20. Re-point references (rule-based bulk retarget)
 Status: **confirmed** on hardware (2026-07-27 — all five checks passed: the copy-of-itself
