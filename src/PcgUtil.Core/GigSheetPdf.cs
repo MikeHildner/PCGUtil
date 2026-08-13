@@ -266,21 +266,39 @@ public static class GigSheetPdf
         if (extra.Count > 0) Note(pdf, string.Join(". ", extra) + ".", Margin, top + 2, ColumnW);
     }
 
+    /// <summary>The lowest y the columns may write to — the footer owns the rest.</summary>
+    private static double Floor => PageH - Margin - 26;
+
     private static double Effects(PdfWriter pdf, GigSheet sheet, double top)
     {
         if (!sheet.Inserts.Any() && sheet.Masters.Count == 0)
             return Note(pdf, "No effects in this patch.", RightColumnX, top, ColumnW);
 
+        // A busy combi can carry more rows than the column has room for. Never write into
+        // the footer; say what was left out instead — a cut this section makes is one the
+        // reader is told about.
+        int drawn = 0, total = sheet.Chains.Sum(c => c.Steps.Count) + sheet.Standalone.Count
+                    + sheet.Masters.Count;
+        bool Room(double at, int coming) => at + 14 * coming <= Floor - 12;
+
         foreach (var chain in sheet.Chains)
         {
+            if (!Room(top, chain.Steps.Count)) break;
             double chainTop = top;
-            foreach (var step in chain.Steps) top = Effect(pdf, step, top, indent: 7);
+            foreach (var step in chain.Steps) { top = Effect(pdf, step, top, indent: 7); drawn++; }
             // One bar down the left says "these feed each other" without an arrow glyph.
             pdf.FillRect(RightColumnX, Y(top - 2), 3, top - chainTop - 2, "999999");
             top += 2;
         }
-        foreach (var effect in sheet.Standalone) top = Effect(pdf, effect, top, indent: 0);
-        foreach (var master in sheet.Masters) top = Effect(pdf, master, top, indent: 0);
+        foreach (var effect in sheet.Standalone.Concat(sheet.Masters))
+        {
+            if (!Room(top, 1)) break;
+            top = Effect(pdf, effect, top, indent: 0);
+            drawn++;
+        }
+        if (drawn < total)
+            top = Note(pdf, $"+{total - drawn} more effects — the file has them even though "
+                + "this page ran out of room.", RightColumnX, top + 2, ColumnW);
         return top;
     }
 
@@ -302,11 +320,18 @@ public static class GigSheetPdf
             return Note(pdf, "Nothing in this patch responds to the panel controls.",
                 RightColumnX, top, ColumnW);
 
+        int drawn = 0;
         foreach (var control in sheet.Controls)
         {
+            var lines = Wrap(control.Moves, PdfFont.Helvetica, 8.5, ColumnW - 100).Take(2).ToList();
+            if (top + 10 * Math.Max(lines.Count, 1) > Floor - 10)
+            {
+                top = Note(pdf, $"+{sheet.Controls.Count - drawn} more — open the combi in "
+                    + "PCGUtil for the full list.", RightColumnX, top + 2, ColumnW);
+                return top;
+            }
             pdf.Text(PdfWriter.Truncate(control.Source, PdfFont.HelveticaBold, 8.5, 96),
                 RightColumnX, Y(top + 8), PdfFont.HelveticaBold, 8.5, Ink);
-            var lines = Wrap(control.Moves, PdfFont.Helvetica, 8.5, ColumnW - 100).Take(2).ToList();
             foreach (string line in lines)
             {
                 pdf.Text(line, RightColumnX + 100, Y(top + 8), PdfFont.Helvetica, 8.5, Ink);
@@ -314,12 +339,14 @@ public static class GigSheetPdf
             }
             if (lines.Count == 0) top += 10;
             pdf.Line(RightColumnX, Y(top), RightColumnX + ColumnW, Y(top), RowRule, 0.4);
+            drawn++;
         }
         return top;
     }
 
     private static void Notes(PdfWriter pdf, GigSheet sheet, double top)
     {
+        if (top + 24 > Floor) return;   // no room for even one line: skip rather than clip
         top = Heading(pdf, "NOTES", RightColumnX, top, ColumnW);
         if (sheet.Notes.Length > 0)
         {
