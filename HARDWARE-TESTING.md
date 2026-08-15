@@ -373,10 +373,40 @@ install and nothing to go missing. Read-only: nothing writes these bytes.
 - [ ] Print it: one landscape page per sound, layer bars still readable, legible at arm's
       length on the stand. Open it in a second reader too — it should look identical.
 
+## 24. Song Kit (writes a combi)
+Status: **verified in code and against a real recording; instrument check pending.** Play a
+song to PCGUtil and it measures what it hears — tempo, tuning, sections, the key and chord
+loop of each one, and what the bands of the mix are doing — then proposes layers built from
+programs already in your file. You pick, you switch off what you don't want, and it writes
+one combi. The audio is decoded by your browser and never uploaded.
+
+Two of these checks cover writers nothing else in the app exercised: the combi's **tempo**
+(record+1304, BPM×100) and a timbre's **MIDI channel** (the low bits of the byte the status
+sits in). Both are new, so they are worth a careful look on the panel.
+- [ ] Build a combi from a song, load the file, and play it. It **sounds**: every layer you
+      left on speaks, on the keyboard, without touching a channel setting.
+- [ ] **Tempo**: the combi's tempo on the instrument reads what the app measured. Set a
+      tempo-synced delay in it and the repeats land on the song's beat.
+- [ ] **Global channel**: every layer shows **Gch** on the instrument's timbre page. Change
+      the instrument's global channel and the layers still play from the keyboard.
+- [ ] **Zones and velocity**: the bass layer stops at the split and the stab layer only
+      speaks when you dig in. Compare against §23's gig sheet for the same combi — the
+      keyboard map and the panel must agree.
+- [ ] **Effects**: a layer the app said carried its effects sounds effected; one it said was
+      left behind sounds dry, and its effect slots are empty rather than half-filled.
+- [ ] **Nothing else moved**: reload the file and spot-check the combis either side of the
+      one it wrote, plus a set list that plays them. Same sounds as before.
+- [ ] The **chord chart** PDF against the record: play through it. Chords marked `?` are the
+      ones to correct by ear — the roots should be right even where the thirds are not.
+
 ## Known limitation
 - A song track whose program was **overwritten** (paste/clear, not moved) keeps pointing at
   that slot and will play whatever now lives there. That is deliberate — the sound it used is
   gone from the file — and the Songs tab says so.
+- Song Kit hears a **mix**, not the parts in it. It cannot tell a piano comp from the rest of
+  the midrange, and says so rather than guessing; a layer marked *taste* is one the recording
+  did not argue for. Its section boundaries are found from level and harmony changes, so a
+  four-bar intro usually arrives attached to the first verse.
 
 ## Pass criteria
 The edited `.PCG` loads cleanly, and **every patch and reference recalls the same sound as

@@ -39,7 +39,7 @@ public static class CombiReader
     public const int TimbresPerCombi = 16;
     public const int NameLength = 24;
     private const int SubHeaderSize = 12;
-    private const int TempoOffset = 1304;
+    public const int TempoOffset = 1304;   // BPM ×100, LE16 — PcgEditor.SetCombiTempo writes here
     private const int CategoryOffset = 4790;
     public const int FavoriteOffset = 4791; // = CategoryOffset + 1 (hardware-verified 2026-07-18)
     public const int FavoriteBit = 0x01;

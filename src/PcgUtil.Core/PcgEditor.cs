@@ -405,6 +405,43 @@ public static class PcgEditor
         return Finalized(pcg, data);
     }
 
+    /// <summary>
+    /// Returns a copy with a combi's tempo rewritten. Stored as beats per minute ×100 in a
+    /// little-endian pair at record+1304, which is why two decimal places survive and a third
+    /// does not. Anything BPM-synced in the combi — delays, KARMA, LFOs set to tempo — follows
+    /// this number, so setting it is what makes a delay land on the song's grid.
+    /// </summary>
+    public static byte[] SetCombiTempo(PcgFile pcg, int bank, int index, decimal bpm)
+    {
+        ArgumentNullException.ThrowIfNull(pcg);
+        if (bpm is < 40m or > 300m)
+            throw new ArgumentOutOfRangeException(nameof(bpm), bpm, "Tempo is 40.00–300.00 BPM.");
+        var (offset, recordSize) = LocateCombi(pcg, bank, index);
+        if (CombiReader.TempoOffset + 2 > recordSize)
+            throw new InvalidOperationException("This file's combi records have no tempo field.");
+
+        var data = (byte[])pcg.Data.Clone();
+        BinaryPrimitives.WriteUInt16LittleEndian(
+            data.AsSpan((int)offset + CombiReader.TempoOffset, 2),
+            (ushort)decimal.Round(bpm * 100, 0, MidpointRounding.AwayFromZero));
+        return Finalized(pcg, data);
+    }
+
+    /// <summary>
+    /// Returns a copy with one timbre's MIDI channel rewritten. Channels are 0–15 for 1–16,
+    /// and 16 means Gch — follow whatever the global channel is set to, which is what a layer
+    /// wants if it is to sound from the keyboard on any instrument the file is loaded into.
+    ///
+    /// The channel shares its byte with the timbre's status in bits 5–7; this preserves it,
+    /// mirroring <see cref="SetTimbreStatus"/>, which preserves the channel.
+    /// </summary>
+    public static byte[] SetTimbreMidiChannel(PcgFile pcg, int bank, int index, int timbre, int channel)
+    {
+        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
+        WriteMidiChannel(data, tOff, channel);
+        return Finalized(pcg, data);
+    }
+
     // ----- Combi timbre fields (188-byte timbre blocks at combi offset 4802) -----
     // NOTE: within each zone pair the TOP byte comes first (+37 key top / +38 key bottom;
     // +40 velocity top / +41 velocity bottom).
@@ -413,6 +450,72 @@ public static class PcgEditor
     /// bottom ≤ top). Every other timbre byte is preserved.</summary>
     public static byte[] SetTimbreKeyZone(PcgFile pcg, int bank, int index, int timbre, int bottomKey, int topKey)
     {
+        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
+        WriteKeyZone(data, tOff, bottomKey, topKey);
+        return Finalized(pcg, data);
+    }
+
+    /// <summary>Returns a copy with one timbre's velocity zone rewritten (1–127,
+    /// bottom ≤ top — the hardware's velocity floor is 1, not 0).</summary>
+    public static byte[] SetTimbreVelocityZone(PcgFile pcg, int bank, int index, int timbre, int bottomVelocity, int topVelocity)
+    {
+        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
+        WriteVelocityZone(data, tOff, bottomVelocity, topVelocity);
+        return Finalized(pcg, data);
+    }
+
+    /// <summary>Returns a copy with one timbre's volume (0–127) rewritten.</summary>
+    public static byte[] SetTimbreVolume(PcgFile pcg, int bank, int index, int timbre, int volume)
+    {
+        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
+        WriteVolume(data, tOff, volume);
+        return Finalized(pcg, data);
+    }
+
+    /// <summary>
+    /// Returns a copy with every field of one timbre rewritten together — the whole layer in
+    /// one pass. A <c>null</c> <see cref="TimbreSpec.ProgramBank"/> leaves the program
+    /// reference alone, which is what a caller wants when something else has already pointed
+    /// the timbre.
+    ///
+    /// This exists because each single-field setter clones the entire image, and building a
+    /// combi means setting six fields on each of six layers. On a file of any size that is
+    /// dozens of full-image copies for one user action, all of them large enough to land on
+    /// the large object heap of a 32-bit host.
+    /// </summary>
+    public static byte[] SetTimbre(PcgFile pcg, int bank, int index, int timbre, TimbreSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(pcg);
+        ArgumentNullException.ThrowIfNull(spec);
+        int? pcgId = null;
+        if (spec.ProgramBank is int programBank)
+        {
+            var (_, _, programCount) = LocateBank(pcg, "PRG1", programBank); // throws if absent
+            if (spec.ProgramNumber < 0 || spec.ProgramNumber >= programCount)
+                throw new ArgumentOutOfRangeException(nameof(spec), spec.ProgramNumber,
+                    $"{PcgBankLabels.Program(programBank)} holds {programCount} programs.");
+            pcgId = PcgCatalog.ProgramBankPcgIdForIndex(programBank);
+        }
+
+        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
+        if (pcgId is int id)
+        {
+            data[tOff] = (byte)spec.ProgramNumber;
+            data[tOff + 1] = (byte)id;
+        }
+        WriteStatus(data, tOff, spec.Status);
+        WriteMidiChannel(data, tOff, spec.MidiChannel);
+        WriteKeyZone(data, tOff, spec.BottomKey, spec.TopKey);
+        WriteVelocityZone(data, tOff, spec.BottomVelocity, spec.TopVelocity);
+        WriteVolume(data, tOff, spec.Volume);
+        return Finalized(pcg, data);
+    }
+
+    // One place per field where its bytes and its limits are written down, shared by the
+    // single-field setters and the whole-timbre one.
+
+    private static void WriteKeyZone(byte[] data, long tOff, int bottomKey, int topKey)
+    {
         if (bottomKey is < 0 or > 127)
             throw new ArgumentOutOfRangeException(nameof(bottomKey), bottomKey, "Keys are 0–127.");
         if (topKey is < 0 or > 127)
@@ -420,15 +523,11 @@ public static class PcgEditor
         if (bottomKey > topKey)
             throw new ArgumentException("The bottom key must not be above the top key.", nameof(bottomKey));
 
-        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
         data[tOff + 37] = (byte)topKey;
         data[tOff + 38] = (byte)bottomKey;
-        return Finalized(pcg, data);
     }
 
-    /// <summary>Returns a copy with one timbre's velocity zone rewritten (1–127,
-    /// bottom ≤ top — the hardware's velocity floor is 1, not 0).</summary>
-    public static byte[] SetTimbreVelocityZone(PcgFile pcg, int bank, int index, int timbre, int bottomVelocity, int topVelocity)
+    private static void WriteVelocityZone(byte[] data, long tOff, int bottomVelocity, int topVelocity)
     {
         if (bottomVelocity is < 1 or > 127)
             throw new ArgumentOutOfRangeException(nameof(bottomVelocity), bottomVelocity, "Velocities are 1–127.");
@@ -437,21 +536,30 @@ public static class PcgEditor
         if (bottomVelocity > topVelocity)
             throw new ArgumentException("The bottom velocity must not exceed the top velocity.", nameof(bottomVelocity));
 
-        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
         data[tOff + 40] = (byte)topVelocity;
         data[tOff + 41] = (byte)bottomVelocity;
-        return Finalized(pcg, data);
     }
 
-    /// <summary>Returns a copy with one timbre's volume (0–127) rewritten.</summary>
-    public static byte[] SetTimbreVolume(PcgFile pcg, int bank, int index, int timbre, int volume)
+    private static void WriteVolume(byte[] data, long tOff, int volume)
     {
         if (volume is < 0 or > 127)
             throw new ArgumentOutOfRangeException(nameof(volume), volume, "Timbre volume is 0–127.");
-
-        var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
         data[tOff + 5] = (byte)volume;
-        return Finalized(pcg, data);
+    }
+
+    private static void WriteStatus(byte[] data, long tOff, TimbreStatus status)
+    {
+        if (status is < TimbreStatus.Off or > TimbreStatus.Ex2)
+            throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown timbre status.");
+        data[tOff + 2] = (byte)((data[tOff + 2] & 0x1F) | ((int)status << 5));
+    }
+
+    private static void WriteMidiChannel(byte[] data, long tOff, int channel)
+    {
+        if (channel is < 0 or > 16)
+            throw new ArgumentOutOfRangeException(nameof(channel), channel,
+                "Channels are 0–15 for MIDI 1–16, or 16 for Gch.");
+        data[tOff + 2] = (byte)((data[tOff + 2] & 0xE0) | channel);
     }
 
     /// <summary>Returns a copy with one timbre's transpose (−60..+60 semitones) rewritten.</summary>
@@ -493,11 +601,8 @@ public static class PcgEditor
     /// </summary>
     public static byte[] SetTimbreStatus(PcgFile pcg, int bank, int index, int timbre, TimbreStatus status)
     {
-        if (status is < TimbreStatus.Off or > TimbreStatus.Ex2)
-            throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown timbre status.");
-
         var (data, tOff) = CloneWithTimbre(pcg, bank, index, timbre);
-        data[tOff + 2] = (byte)((data[tOff + 2] & 0x1F) | ((int)status << 5));
+        WriteStatus(data, tOff, status);
         return Finalized(pcg, data);
     }
 

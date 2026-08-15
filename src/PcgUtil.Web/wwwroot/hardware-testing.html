@@ -339,10 +339,36 @@
     </ul>
   </section>
 
+  <section>
+    <h2>24. Song Kit <span class="hint">writes a combi</span></h2>
+    <p class="hint">Play a song to PCGUtil and it measures what it hears — tempo, tuning, sections, the
+    key and chord loop of each one, and what the bands of the mix are doing — then proposes layers built
+    from programs already in your file. You pick, you switch off what you don&#39;t want, and it writes one
+    combi. Your browser decodes the audio; the recording itself is never uploaded. Two checks below cover
+    writers nothing else in the app touches: the combi&#39;s <strong>tempo</strong> and a timbre&#39;s
+    <strong>MIDI channel</strong>.</p>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Build a combi from a song, load the file, and play it. It <strong>sounds</strong>: every layer you left on speaks, on the keyboard, without touching a channel setting.</span></label></li>
+      <li><label><input type="checkbox"><span><strong>Tempo</strong>: the combi&#39;s tempo on the instrument reads what the app measured. Set a tempo-synced delay in it and the repeats land on the song&#39;s beat.</span></label></li>
+      <li><label><input type="checkbox"><span><strong>Global channel</strong>: every layer shows <strong>Gch</strong> on the timbre page. Change the instrument&#39;s global channel and the layers still play from the keyboard.</span></label></li>
+      <li><label><input type="checkbox"><span><strong>Zones and velocity</strong>: the bass layer stops at the split and the stab layer only speaks when you dig in. Compare against §23&#39;s gig sheet for the same combi — map and panel must agree.</span></label></li>
+      <li><label><input type="checkbox"><span><strong>Effects</strong>: a layer the app said carried its effects sounds effected; one it said was left behind sounds dry, with empty slots rather than half-filled ones.</span></label></li>
+      <li><label><input type="checkbox"><span><strong>Nothing else moved</strong>: reload the file and spot-check the combis either side of the one it wrote, plus a set list that plays them. Same sounds as before.</span></label></li>
+      <li><label><input type="checkbox"><span>The <strong>chord chart</strong> PDF against the record: play through it. Chords marked <code>?</code> are the ones to correct by ear — the roots should be right even where the thirds are not.</span></label></li>
+    </ul>
+  </section>
+
   <div class="note warn">
     <strong>Known limitation.</strong> If you <em>overwrite</em> a program a song track uses (paste or
     clear, rather than move it), the track keeps its slot and will play whatever now lives there —
     the sound it used is gone from the file. The Songs tab tells you when this happens.
+  </div>
+
+  <div class="note warn">
+    <strong>What Song Kit can&#39;t hear.</strong> It listens to a <em>mix</em>, not to the parts in it.
+    It cannot tell a piano comp from the rest of the midrange, and says so rather than guessing — a layer
+    marked <em>taste</em> is one the recording did not argue for. Sections are found from level and
+    harmony changes, so a four-bar intro usually arrives attached to the first verse.
   </div>
 
   <div class="note pass">

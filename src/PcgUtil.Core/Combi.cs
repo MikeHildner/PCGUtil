@@ -183,6 +183,15 @@ public sealed class CombiTimbre
 /// Convention verified against a vendor pack whose set-list notes describe zones in prose
 /// (e.g. "F#3 to B3" decodes to exactly 54–59).
 /// </summary>
+/// <summary>
+/// Every field of one combi timbre, for callers setting them all at once via
+/// <see cref="PcgEditor.SetTimbre"/>. <c>MidiChannel</c> is 0–15 for MIDI 1–16, or 16 for
+/// Gch. A null <c>ProgramBank</c> leaves the program reference as it is.
+/// </summary>
+public sealed record TimbreSpec(TimbreStatus Status, int MidiChannel,
+                                int BottomKey, int TopKey, int BottomVelocity, int TopVelocity,
+                                int Volume, int? ProgramBank = null, int ProgramNumber = 0);
+
 public static class PcgNotes
 {
     private static readonly string[] Names =

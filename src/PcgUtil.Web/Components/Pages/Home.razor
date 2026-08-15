@@ -1,6 +1,7 @@
 @page "/"
 @rendermode InteractiveServer
 @implements IDisposable
+@using System.Buffers.Binary
 @using System.Reflection
 @using System.Text
 @using PcgUtil.Core
@@ -2159,6 +2160,314 @@
             break;
         }
 
+        case View.SongKit:
+        {
+            <h2 class="h5">Song Kit</h2>
+            <p class="text-body-secondary" style="max-width:52rem">
+                Play a song to PCGUtil and it will measure what it hears — tempo, key, the
+                chord loop of each section, what the bands of the mix are doing — then propose
+                a combi from the sounds already in @_fileName. The audio never leaves this
+                computer: your browser reads it and sends only the measurements' raw material.
+            </p>
+
+            <div class="border rounded p-3 mb-3" style="max-width:52rem">
+                <label class="form-label fw-semibold" for="songkit-file">Choose a song</label>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <input type="file" class="form-control" id="songkit-file" accept="audio/*"
+                           style="max-width:24rem" disabled="@_songBusy" />
+                    <button class="btn btn-primary" disabled="@_songBusy" @onclick="ReadSong">
+                        @(_songBusy ? "Working…" : "Read this song")
+                    </button>
+                </div>
+                <div class="form-text">
+                    MP3, M4A, WAV or FLAC, up to six minutes. Nothing is uploaded or kept.
+                </div>
+                @if (_songBusy && _songStatus is not null)
+                {
+                    <div class="mt-3">
+                        <div class="small text-body-secondary mb-1">@_songStatus</div>
+                        <div class="progress" style="height:6px" role="progressbar"
+                             aria-valuenow="@_songPercent" aria-valuemin="0" aria-valuemax="100">
+                            <div class="progress-bar" style="width:@(_songPercent)%"></div>
+                        </div>
+                    </div>
+                }
+                @if (_songError is not null)
+                {
+                    <div class="alert alert-warning mt-3 mb-0 py-2">@_songError</div>
+                }
+            </div>
+
+            @if (_songProfile is { } profile && _songPlan is { } plan)
+            {
+                <div class="border rounded p-3 mb-3" style="max-width:52rem">
+                    <div class="d-flex flex-wrap justify-content-between align-items-baseline mb-2">
+                        <h3 class="h6 mb-0">What @_songTitle sounds like</h3>
+                        <span class="small text-body-secondary">
+                            @profile.DurationSeconds.ToString("0")&nbsp;s
+                            @if (Math.Abs(profile.TuningCents) >= 5)
+                            {
+                                <text> · tuned @profile.TuningCents.ToString("+0;-0") cents from A440</text>
+                            }
+                        </span>
+                    </div>
+
+                    @if (profile.Warning is not null)
+                    {
+                        <div class="alert alert-warning py-2">@profile.Warning</div>
+                    }
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-6 col-md-3">
+                            <div class="stat-tile border rounded p-2 h-100">
+                                <div class="stat-value">@profile.Bpm.ToString("0.#")</div>
+                                <div class="small text-body-secondary">BPM</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="stat-tile border rounded p-2 h-100">
+                                <div class="stat-value">@profile.Sections.Count</div>
+                                <div class="small text-body-secondary">sections</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="stat-tile border rounded p-2 h-100">
+                                <div class="stat-value">@(profile.HasLowHook ? "Yes" : "No")</div>
+                                <div class="small text-body-secondary">bass part</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="stat-tile border rounded p-2 h-100">
+                                <div class="stat-value">@profile.DelayGrid["1/8"].ToString("0")</div>
+                                <div class="small text-body-secondary">ms per 1/8 note</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p class="mb-2">
+                        @if (profile.KeyJourney.Count == 0)
+                        {
+                            <text>No key the analysis is confident enough to name.</text>
+                        }
+                        else if (profile.KeyJourney.Count == 1)
+                        {
+                            <text>In <strong>@profile.KeyJourney[0]</strong> throughout.</text>
+                        }
+                        else
+                        {
+                            <text>Keys in order: <strong>@string.Join(" → ", profile.KeyJourney)</strong>.</text>
+                        }
+                    </p>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead><tr>
+                                <th>Section</th><th>Bars</th><th>Key</th><th>Chord loop</th>
+                            </tr></thead>
+                            <tbody>
+                            @foreach (var s in profile.Sections)
+                            {
+                                <tr>
+                                    <td class="text-nowrap">@s.Timecode</td>
+                                    <td class="text-nowrap">@s.Bars</td>
+                                    <td class="text-nowrap @(s.KeyIsWeak ? "text-body-secondary" : null)"
+                                        title="@($"match {s.KeyMatch:0.00}")">@s.KeyDisplay</td>
+                                    <td>
+                                        @foreach (var c in s.Chords)
+                                        {
+                                            <span class="badge me-1 @(c.Weak ? "text-bg-light text-body-secondary" : "text-bg-secondary")"
+                                                  title="@($"match {c.Match:0.00}")">@c.Display</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="form-text mt-2">
+                        Chords marked <strong>?</strong> are the ones the analysis was least sure
+                        of — the root is usually right and the third is worth checking by ear.
+                    </div>
+                </div>
+
+                <div class="border rounded p-3 mb-3" style="max-width:52rem">
+                    <h3 class="h6">The layers it suggests</h3>
+                    <p class="text-body-secondary small">
+                        Every row is a suggestion. Switch off what you don't want, swap any
+                        sound for another, and check the reason before you trust it.
+                    </p>
+                    @if (plan.Note is not null)
+                    {
+                        <div class="alert alert-warning py-2">@plan.Note</div>
+                    }
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead><tr>
+                                <th style="width:3rem">On</th><th>Layer</th><th>Sound</th>
+                                <th class="text-nowrap">Where it plays</th><th style="width:5rem">FX</th>
+                            </tr></thead>
+                            <tbody>
+                            @for (int i = 0; i < _songLayers.Count; i++)
+                            {
+                                var choice = _songLayers[i];
+                                var layer = choice.Layer;
+                                <tr class="@(choice.On ? null : "opacity-50")">
+                                    <td>
+                                        <input type="checkbox" class="form-check-input" checked="@choice.On"
+                                               aria-label="@($"Include the {layer.Role} layer")"
+                                               @onchange="e => choice.On = (bool)(e.Value ?? false)" />
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold">
+                                            <span>@layer.Role</span>
+                                            @if (!layer.Measured)
+                                            {
+                                                <text> </text>
+                                                <span class="badge text-bg-light text-body-secondary"
+                                                      title="Nothing in the recording argues for this layer">taste</span>
+                                            }
+                                        </div>
+                                        <div class="small text-body-secondary">@layer.Why</div>
+                                    </td>
+                                    <td>
+                                        <select class="form-select form-select-sm" value="@choice.Candidate"
+                                                aria-label="@($"Sound for the {layer.Role} layer")"
+                                                @onchange="e => choice.Candidate = int.TryParse(e.Value?.ToString(), out var v) ? v : 0">
+                                            @for (int c = 0; c < layer.Candidates.Count; c++)
+                                            {
+                                                <option value="@c">@layer.Candidates[c].Label</option>
+                                            }
+                                        </select>
+                                        @if (choice.Candidate < layer.Candidates.Count)
+                                        {
+                                            <div class="small text-body-secondary mt-1">
+                                                @layer.Candidates[choice.Candidate].Why
+                                            </div>
+                                        }
+                                    </td>
+                                    <td class="text-nowrap small">
+                                        @layer.ZoneLabel<br />
+                                        <span class="text-body-secondary">@layer.VelocityLabel</span><br />
+                                        <span class="text-body-secondary">volume @layer.Volume</span>
+                                    </td>
+                                    <td>
+                                        <input type="checkbox" class="form-check-input" checked="@choice.CopyEffects"
+                                               aria-label="@($"Bring the {layer.Role} program's effects across")"
+                                               @onchange="e => choice.CopyEffects = (bool)(e.Value ?? false)" />
+                                    </td>
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="border rounded p-3 mb-3" style="max-width:52rem">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <h3 class="h6 mb-0">Where to put it</h3>
+                        @ModeToggle
+                    </div>
+                    @if (_songFreeSlots.Count == 0)
+                    {
+                        <div class="alert alert-warning py-2 mb-0">
+                            Every combi slot in this file holds a patch. Song Kit only writes
+                            into an empty or init slot — clear one first, or load a file with
+                            room.
+                        </div>
+                    }
+                    else
+                    {
+                        var bankSlots = SongSlotsInBank();
+                        <div class="row g-2 align-items-end">
+                            <div class="col-12 col-md-4">
+                                <label class="form-label" for="songkit-name">Name it</label>
+                                <input id="songkit-name" class="form-control" maxlength="24"
+                                       value="@_songCombiName"
+                                       @onchange="e => _songCombiName = e.Value?.ToString() ?? string.Empty" />
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label class="form-label" for="songkit-bank">Bank</label>
+                                <select id="songkit-bank" class="form-select" value="@_songTargetBank"
+                                        @onchange="OnSongBankChanged">
+                                    @foreach (var bank in _songFreeSlots.Select(s => s.Bank).Distinct())
+                                    {
+                                        var free = _songFreeSlots.Count(s => s.Bank == bank);
+                                        <option value="@bank">@PcgBankLabels.Combi(bank) — @free free</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label class="form-label" for="songkit-slot">Empty slot</label>
+                                <select id="songkit-slot" class="form-select" value="@_songTargetSlot"
+                                        @onchange="e => _songTargetSlot = int.TryParse(e.Value?.ToString(), out var v) ? v : 0">
+                                    @foreach (var slot in bankSlots)
+                                    {
+                                        <option value="@slot.Index">
+                                            #@slot.Index.ToString("D3")
+                                            @(string.IsNullOrEmpty(slot.Name) ? "(empty)" : $"({slot.Name})")
+                                        </option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-2 d-grid">
+                                <button class="btn btn-primary"
+                                        disabled="@(_songBusy || !_songLayers.Any(l => l.On) || !_editMode)"
+                                        @onclick="BuildSongKitCombi">Build it</button>
+                            </div>
+                        </div>
+                        @if (!_editMode)
+                        {
+                            <div class="form-text mt-2">
+                                Building writes a combi into this file, so it needs
+                                <strong>Edit</strong> above.
+                            </div>
+                        }
+                    }
+                </div>
+
+                @if (_songBuilt is { } built)
+                {
+                    <div class="border rounded p-3 mb-3" style="max-width:52rem">
+                        <h3 class="h6 text-success">@built.Summary</h3>
+                        <ul class="mb-3">
+                            @foreach (var step in built.Steps)
+                            {
+                                <li>
+                                    <strong>@step.Role</strong> — @step.Program.
+                                    <span class="text-body-secondary">@step.Outcome</span>
+                                </li>
+                            }
+                        </ul>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button class="btn btn-outline-secondary btn-sm"
+                                    @onclick="() => { _view = View.Combis; _selectedCombiBank = _songBuiltBank; }">
+                                Open it in Combis
+                            </button>
+                            <button class="btn btn-outline-secondary btn-sm" @onclick="SaveSongKitGigSheet">
+                                Gig sheet PDF
+                            </button>
+                            <button class="btn btn-outline-secondary btn-sm" @onclick="SaveChordChart">
+                                Chord chart PDF
+                            </button>
+                        </div>
+                        <div class="form-text mt-2">
+                            Written into this copy only — nothing on disk has changed. Use
+                            <strong>Save</strong> in the header when you're happy with it.
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="mb-3">
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="SaveChordChart">
+                            Chord chart PDF
+                        </button>
+                    </div>
+                }
+            }
+            break;
+        }
+
         case View.Differences:
         {
             <h2 class="h5">Differences</h2>
@@ -2694,7 +3003,7 @@
 }
 
 @code {
-    enum View { Home, SetLists, Combis, Programs, Songs, Merge, Copy, Differences, Usage, Duplicates, Search, AddSounds, Overview, Strings, Tree }
+    enum View { Home, SetLists, Combis, Programs, Songs, Merge, SongKit, Copy, Differences, Usage, Duplicates, Search, AddSounds, Overview, Strings, Tree }
     enum UsageSort { BankNumber, Name, MostUsed }
     enum CrossKind { Programs, Combis, SetListSlots }
 
@@ -3168,6 +3477,10 @@
             "A guided walkthrough that copies a single song and its sounds — the careful path.",
             "<path fill-rule='evenodd' d='M3.5 6a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5v-8a.5.5 0 0 0-.5-.5h-2a.5.5 0 0 1 0-1h2A1.5 1.5 0 0 1 14 6.5v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 14.5v-8A1.5 1.5 0 0 1 3.5 5h2a.5.5 0 0 1 0 1z'/><path fill-rule='evenodd' d='M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z'/>",
             OpenAddSounds),
+        new TaskCardDef("Build a combi from a song",
+            "Play a recording to PCGUtil: it measures the tempo, key and chords, then proposes layers from your own sounds.",
+            "<path d='M6 13c0 1.105-1.12 2-2.5 2S1 14.105 1 13s1.12-2 2.5-2 2.5.895 2.5 2m9-2c0 1.105-1.12 2-2.5 2s-2.5-.895-2.5-2 1.12-2 2.5-2 2.5.895 2.5 2'/><path fill-rule='evenodd' d='M14 11V2h1v9zM6 3v10H5V3z'/><path d='M5 2.905a1 1 0 0 1 .9-.995l8-.8A1 1 0 0 1 15 2.105V3L5 4z'/>",
+            () => _view = View.SongKit),
         new TaskCardDef("Explore this file",
             "Browse set lists, and see each combi's splits and layers.",
             "<path d='M12 13c0 1.105-1.12 2-2.5 2S7 14.105 7 13s1.12-2 2.5-2 2.5.895 2.5 2'/><path fill-rule='evenodd' d='M12 3v10h-1V3z'/><path d='M11 2.82a1 1 0 0 1 .804-.98l3-.6A1 1 0 0 1 16 2.22V4l-5 1z'/><path fill-rule='evenodd' d='M0 11.5a.5.5 0 0 1 .5-.5H4a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5m0-4A.5.5 0 0 1 .5 7H8a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5m0-4A.5.5 0 0 1 .5 3H8a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5'/>",
@@ -3433,6 +3746,7 @@
         View.Home => "Start",
         View.Songs => "Songs",
         View.Merge => "Merge",
+        View.SongKit => "Song Kit",
         View.AddSounds => "Add sounds",
         View.Overview => "File info",
         View.SetLists => "Set Lists",
@@ -3758,6 +4072,238 @@
         using var stream = new MemoryStream(bytes);
         using var streamRef = new DotNetStreamReference(stream);
         await JS.InvokeVoidAsync("pcgSaveFile", fileName, streamRef, mime);
+    }
+
+    // ----- Song Kit: a song in, a combi out -----
+
+    // What songkit.js reports back after decoding. Deserialized by name, camelCase.
+    sealed record SongDecode(bool Ok, string? Error, string? Name, double Seconds,
+                             int SampleRate, int Frames, long Bytes);
+
+    // One suggested layer plus what the player has done to it.
+    sealed class SongLayerChoice
+    {
+        public required SongKitLayer Layer { get; init; }
+        public bool On { get; set; }
+        public int Candidate { get; set; }
+        public bool CopyEffects { get; set; } = true;
+    }
+
+    SongProfile? _songProfile;
+    SongKitPlan? _songPlan;
+    List<SongLayerChoice> _songLayers = new();
+    List<(int Bank, int Index, string Name)> _songFreeSlots = new();
+    SongKitBuildResult? _songBuilt;
+    int _songBuiltBank;
+    string _songTitle = "", _songCombiName = "";
+    string? _songError, _songStatus;
+    int _songTargetBank = -1, _songTargetSlot, _songPercent;
+    bool _songBusy;
+
+    /// <summary>
+    /// Decodes the chosen file in the browser, streams the samples over, and measures them.
+    /// The analysis runs off the circuit's thread: it takes seconds on a full song, and a
+    /// Blazor circuit that stops answering for that long is a circuit the client gives up on.
+    /// </summary>
+    async Task ReadSong()
+    {
+        if (_pcg is null || _catalog is null) return;
+        _songBusy = true;
+        _songError = null;
+        _songBuilt = null;
+        _songProfile = null;
+        _songPlan = null;
+        _songPercent = 0;
+        _songStatus = "Decoding in your browser…";
+        StateHasChanged();
+        await Task.Yield();
+
+        try
+        {
+            var decoded = await JS.InvokeAsync<SongDecode>("pcgSongKitDecode", "songkit-file");
+            if (!decoded.Ok || decoded.Frames <= 0)
+            {
+                _songError = decoded.Error ?? "That file could not be read.";
+                return;
+            }
+
+            _songTitle = TitleFromFileName(decoded.Name);
+            _songStatus = $"Reading {decoded.Seconds:0}s of audio…";
+            _songPercent = 5;
+            StateHasChanged();
+            await Task.Yield();
+
+            var (left, right) = await ReadPcmAsync(decoded);
+            await JS.InvokeVoidAsync("pcgSongKitRelease");
+
+            _songStatus = "Measuring tempo, key and chords…";
+            _songPercent = 30;
+            StateHasChanged();
+            await Task.Yield();
+
+            var profile = await Task.Run(() => SongAnalysis.Analyse(left, right, decoded.SampleRate));
+            _songProfile = profile;
+            _songPlan = SongKit.Suggest(profile, _pcg, _catalog);
+            _songLayers = _songPlan.Layers
+                .Select(l => new SongLayerChoice { Layer = l, On = l.On })
+                .ToList();
+            _songCombiName = _songTitle.ToUpperInvariant();
+            if (_songCombiName.Length > 24) _songCombiName = _songCombiName[..24];
+            RefreshSongFreeSlots();
+            _songPercent = 100;
+        }
+        catch (JSException ex)
+        {
+            _songError = "The browser could not read that file: " + ex.Message;
+        }
+        catch (Exception ex)
+        {
+            _songError = "That song could not be measured: " + ex.Message;
+        }
+        finally
+        {
+            _songBusy = false;
+            _songStatus = null;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>
+    /// Pulls the interleaved samples across and splits them into channels as they arrive.
+    /// Reading the whole transfer into a buffer first and splitting afterwards would hold a
+    /// third copy of a song, and this app's 32-bit host has no room to spare for one.
+    /// </summary>
+    async Task<(short[] Left, short[] Right)> ReadPcmAsync(SongDecode decoded)
+    {
+        var streamRef = await JS.InvokeAsync<IJSStreamReference>("pcgSongKitPcmStream");
+        // The default ceiling is half a megabyte; a song is forty times that.
+        await using var stream = await streamRef.OpenReadStreamAsync(decoded.Bytes + 1024);
+
+        var left = new short[decoded.Frames];
+        var right = new short[decoded.Frames];
+        var buffer = new byte[64 * 1024];
+        int frame = 0, held = 0, lastShown = 0;
+        while (frame < decoded.Frames)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(held));
+            if (read == 0) break;              // short read: take what arrived
+            int whole = (held + read) / 4;
+            for (int i = 0; i < whole && frame < decoded.Frames; i++, frame++)
+            {
+                left[frame] = BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(i * 4, 2));
+                right[frame] = BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(i * 4 + 2, 2));
+            }
+            held = held + read - whole * 4;
+            if (held > 0) Buffer.BlockCopy(buffer, whole * 4, buffer, 0, held);
+
+            int percent = 5 + (int)((long)frame * 25 / decoded.Frames);
+            if (percent >= lastShown + 5)
+            {
+                lastShown = percent;
+                _songPercent = percent;
+                StateHasChanged();
+                await Task.Yield();            // let the repaint reach the browser
+            }
+        }
+        return (left, right);
+    }
+
+    static string TitleFromFileName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "This song";
+        var title = Path.GetFileNameWithoutExtension(name).Replace('_', ' ').Trim();
+        return title.Length == 0 ? "This song" : title;
+    }
+
+    // Slots Song Kit is allowed to write into: empty, or still an init combi.
+    void RefreshSongFreeSlots()
+    {
+        _songFreeSlots = _pcg is null
+            ? new()
+            : CombiReader.Read(_pcg).Where(c => c.IsEmptyOrInit)
+                .Select(c => (c.Bank, c.Index, c.Name)).ToList();
+
+        // Default to a user bank when there is one. A factory bank will take the write, but
+        // a player's own work belongs in their own banks, and a file this size can offer a
+        // thousand free slots — picking the numerically first would land in the wrong half.
+        var banks = _songFreeSlots.Select(s => s.Bank).Distinct().ToList();
+        if (!banks.Contains(_songTargetBank))
+            _songTargetBank = banks.FirstOrDefault(
+                b => PcgBankLabels.Combi(b).StartsWith("USER", StringComparison.Ordinal),
+                banks.Count > 0 ? banks[0] : 0);
+        _songTargetSlot = SongSlotsInBank().Select(s => s.Index).FirstOrDefault();
+    }
+
+    List<(int Bank, int Index, string Name)> SongSlotsInBank() =>
+        _songFreeSlots.Where(s => s.Bank == _songTargetBank).ToList();
+
+    void OnSongBankChanged(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var bank)) return;
+        _songTargetBank = bank;
+        _songTargetSlot = SongSlotsInBank().Select(s => s.Index).FirstOrDefault();
+    }
+
+    void BuildSongKitCombi()
+    {
+        if (_pcg is null || _songPlan is null) return;
+        var target = _songFreeSlots
+            .FirstOrDefault(s => s.Bank == _songTargetBank && s.Index == _songTargetSlot);
+        if (target.Name is null) return;
+        var chosen = _songLayers.Where(c => c.On && c.Layer.Candidates.Count > 0)
+            .Select(c =>
+            {
+                var pick = c.Layer.Candidates[Math.Clamp(c.Candidate, 0, c.Layer.Candidates.Count - 1)];
+                return new SongKitSelection(c.Layer.Role, pick.Bank, pick.Index,
+                    c.Layer.BottomKey, c.Layer.TopKey, c.Layer.BottomVelocity, c.Layer.TopVelocity,
+                    c.Layer.Volume, c.CopyEffects);
+            })
+            .ToList();
+        if (chosen.Count == 0) return;
+
+        try
+        {
+            string name = string.IsNullOrWhiteSpace(_songCombiName) ? _songTitle : _songCombiName;
+            var built = SongKitBuild.Apply(_pcg, target.Bank, target.Index, name,
+                                           _songPlan.Tempo, chosen);
+            _songBuiltBank = target.Bank;
+            ApplyEdit(built.Data, $"Song Kit: {name}");
+            _songBuilt = built;
+            _songError = null;
+            RefreshSongFreeSlots();
+        }
+        catch (Exception ex)
+        {
+            _songError = ex.Message;
+        }
+    }
+
+    async Task SaveChordChart()
+    {
+        if (_songProfile is null) return;
+        await SaveBytes($"chords-{FileStem(_songTitle)}.pdf",
+            ChordChartPdf.Render(_songProfile, _songTitle, _songTitle), "application/pdf");
+    }
+
+    async Task SaveSongKitGigSheet()
+    {
+        if (_pcg is null || _catalog is null || _songBuilt is null) return;
+        var combis = CombiReader.Read(_pcg);
+        var built = combis.FirstOrDefault(c => c.Bank == _songBuiltBank && c.Name == _songCombiName);
+        if (built is null) return;
+        var sheet = GigSheet.BuildCombi(_pcg, _catalog, built.Bank, built.Index,
+            combis, _programInfos.Values.ToList(), _kgeBanks);
+        await SaveBytes($"gigsheet-{FileStem(_songTitle)}.pdf",
+            GigSheetPdf.Render(sheet, _fileName), "application/pdf");
+    }
+
+    static string FileStem(string title)
+    {
+        var clean = new string(title.Select(c => char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-')
+            .ToArray()).Trim('-');
+        while (clean.Contains("--", StringComparison.Ordinal))
+            clean = clean.Replace("--", "-", StringComparison.Ordinal);
+        return clean.Length == 0 ? "song" : clean;
     }
 
     // ----- Combi reorganization -----

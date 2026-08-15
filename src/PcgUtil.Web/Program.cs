@@ -18,6 +18,12 @@ builder.Services.AddRazorComponents()
         // realistic sessions hold a few MB), so ~205 MB per circuit worst case. Three
         // retained circuits ≈ ≤ 615 MB — leaving headroom for live circuits and the
         // 150 MB UploadCache.
+        //
+        // Song Kit adds a transient spike on top, held only while a song is being measured:
+        // two channels of 16-bit samples (~32 MB for the six-minute ceiling songkit.js
+        // enforces) and the mono sum the analysis works from (~63 MB of doubles). Both are
+        // released as soon as the profile comes back, and nothing about a song is retained
+        // with the circuit.
         options.DisconnectedCircuitMaxRetained = 3;
     })
     .AddHubOptions(options =>

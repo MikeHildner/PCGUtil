@@ -31,3 +31,6 @@ files/
 ## Reference material (hardware manuals, screen photos)
 kronos-manuals/
 kronos-ss/
+
+## Separate audio-forensics tool, developed alongside but not part of this app
+fxprint/

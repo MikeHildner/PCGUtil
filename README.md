@@ -42,6 +42,16 @@ Main tabs:
 - **Merge** — your file in the middle, up to two other backups on the wings. Drag a program,
   combi, or song across and combis bring the programs they need; anything the target already
   has is reused instead of duplicated.
+- **Song Kit** — play a recording to PCGUtil and get a combi built from your own sounds. It
+  measures what it hears: the tempo, how far the record sits from concert pitch, where the
+  sections are, the key and chord loop of each one, and whether there is a bass part worth
+  doubling. Then it proposes layers — a bass under the split, strings over the top, a pad, a
+  velocity-gated stab — with candidate programs from your file ranked and a reason for each
+  one, and writes them into an empty combi slot with the song's tempo. Everything is a
+  suggestion: switch off what you don't want, swap any sound, and a layer nothing in the
+  recording argued for arrives marked *taste* and switched off. Out the other end come the
+  combi, its gig sheet, and a **chord chart PDF** for the stand. Your browser decodes the
+  audio — the recording never leaves your computer.
 - **Search** — find any program, combi, or set-list slot by name across the whole file.
 
 Behind **More**:
