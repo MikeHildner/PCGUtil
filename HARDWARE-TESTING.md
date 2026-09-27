@@ -364,7 +364,11 @@ install and nothing to go missing. Read-only: nothing writes these bytes.
 - [ ] The **effect chain** matches the instrument's routing page — same order, same effects —
       and anything shown outside the chain really is separate.
 - [ ] **What moves what**: move each control the page lists and confirm it does what the page
-      says. Anything listed as unused should do nothing.
+      says. Anything listed as unused should do nothing. A control whose only job is on a part
+      of the patch that is switched out — a second filter the routing leaves out, a bypassed
+      filter, the second oscillator of a one-oscillator program — is not listed. When more
+      controls do something than the page has rows for, the rest are named on a “+n more”
+      row; those should do something too.
 - [ ] **Paging**: tick a handful of songs including one that plays twice. The PDF has one page
       per distinct sound, in playing order, and the repeat is named on its page.
 - [ ] A combi that no set list plays: **Combis** tab → **Gig sheet** on its row. Same page,

@@ -12,4 +12,11 @@
     <EmbeddedResource Include="Resources\*.json.gz" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The gig sheet's control summary is tested directly as well as through whole
+         sheets: its truncation rule needs synthetic input that no real file is
+         guaranteed to produce. -->
+    <InternalsVisibleTo Include="PcgUtil.Core.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -16,6 +16,10 @@ namespace PcgUtil.Core;
 /// own SW1/SW2 and knob assignments, each effect's modulation sources, and each sounding
 /// layer's program parameters. That last one is where the interesting answers hide — in a
 /// dirty-organ patch the joystick is what runs the rotary speaker, and no effect mentions it.
+///
+/// A program also keeps settings for parts it isn't using: a second filter its routing leaves
+/// out, a bypassed filter, the second oscillator of a one-oscillator patch. Routings there are
+/// real bytes that move nothing you can hear, so they stay off the page.
 /// </summary>
 public static class GigControls
 {
@@ -53,7 +57,7 @@ public static class GigControls
             if (bank < 0) continue;
             var info = programs.FirstOrDefault(p => p.Bank == bank && p.Index == timbre.ProgramNumber);
             if (info is null) continue;
-            foreach (var (moves, source) in ProgramRoutings(pcg, bank, timbre.ProgramNumber, Engines(info)))
+            foreach (var (_, moves, source) in ProgramRoutings(pcg, bank, timbre.ProgramNumber, Engines(info)))
                 found.Add((source, moves, $"T{layer.Number} {layer.Program}"));
         }
 
@@ -87,15 +91,17 @@ public static class GigControls
         }
     }
 
-    private static IReadOnlyList<GigControl> Summarize(
-        List<(string Source, string Moves, string Where)> found,
+    internal static IReadOnlyList<GigControl> Summarize(
+        IEnumerable<(string Source, string Moves, string Where)> found,
         IReadOnlyList<(string Source, string Sends)> assigned)
     {
+        var groups = found.GroupBy(f => f.Source)
+                          .OrderBy(g => SourceOrder(g.Key))
+                          .ThenBy(g => g.Key, StringComparer.Ordinal)
+                          .ToList();
+
         var controls = new List<GigControl>();
-        foreach (var group in found.GroupBy(f => f.Source)
-                                   .OrderBy(g => SourceOrder(g.Key))
-                                   .ThenBy(g => g.Key, StringComparer.Ordinal)
-                                   .Take(MaxSources))
+        foreach (var group in groups.Take(MaxSources))
         {
             // Keep each destination tied to where it lives — two layers of the same organ
             // share a routing, and collapsing them loses which layer is which.
@@ -109,10 +115,20 @@ public static class GigControls
                 string.Join(", ", group.Select(g => g.Where).Distinct().Take(2))));
         }
 
+        // More controls do something than the page has rows for. Name the rest rather than
+        // drop them: a player told "+1 more" but not which one has to find out on stage.
+        var overflow = groups.Skip(MaxSources).Select(g => g.Key).ToList();
+        if (overflow.Count > 0)
+            controls.Add(new GigControl($"+{overflow.Count} more",
+                $"{string.Join(", ", overflow)} {(overflow.Count == 1 ? "also moves" : "also move")} something in this patch",
+                ""));
+
         // Controls the combi assigns that nothing actually listens to. One line for the lot:
-        // worth knowing before a gig, not worth four rows of the page.
+        // worth knowing before a gig, not worth four rows of the page. Judged against every
+        // control found, not just the rows that fit — one cut for space still responds.
+        var responding = groups.Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         var idle = assigned.Select(a => a.Source).Distinct()
-                           .Where(s => !controls.Any(c => c.Source == s)).ToList();
+                           .Where(s => !responding.Contains(s)).ToList();
         if (idle.Count > 0)
             controls.Add(new GigControl(string.Join(", ", idle),
                 "assigned, but nothing in this patch responds to them", ""));
@@ -127,7 +143,7 @@ public static class GigControls
         return space > 0 ? where[..space] : where;
     }
 
-    private static IEnumerable<(string Moves, string Source)> ProgramRoutings(
+    internal static IEnumerable<(string Section, string Moves, string Source)> ProgramRoutings(
         PcgFile pcg, int bank, int index, IReadOnlyList<string> engines)
     {
         foreach (var (section, field, raw) in Routings(pcg, bank, index))
@@ -136,7 +152,7 @@ public static class GigControls
             string engine = section.StartsWith("EXi2 ", StringComparison.Ordinal)
                 ? engines.ElementAtOrDefault(1) ?? "" : engines.ElementAtOrDefault(0) ?? "";
             string? name = ParamTables.AmsSource(engine, (int)raw);
-            if (Source(name) is { } source) yield return (moves, source);
+            if (Source(name) is { } source) yield return (section, moves, source);
         }
     }
 
@@ -155,7 +171,9 @@ public static class GigControls
             var rows = new List<(string, string, long)>();
             try
             {
-                foreach (var section in RecordParams.ReadProgram(pcg, bank, index))
+                var sections = RecordParams.ReadProgram(pcg, bank, index);
+                var silent = OutOfSignalPath(sections);
+                foreach (var section in sections.Where(s => !silent.Contains(s.Title)))
                     foreach (var v in section.Values)
                         if (v.Raw != 0 && v.Field.Name.EndsWith("Mod.Source", StringComparison.Ordinal))
                             rows.Add((section.Title, v.Field.Name, v.Raw));
@@ -169,7 +187,71 @@ public static class GigControls
         }
     }
 
-    private static IReadOnlyList<string> Engines(ProgramInfo info) =>
+    /// <summary>
+    /// The sections of a program that make no sound as it is set, by title. Every rule is the
+    /// Parameter Guide's, read from the program's own settings:
+    /// <list type="bullet">
+    /// <item><b>Filter B outside its routing.</b> HD-1 (each oscillator), AL-1 and STR-1 offer
+    /// Single, Serial, Parallel and 24dB/oct, and only Serial and Parallel pass signal through
+    /// Filter B — Single uses Filter A alone, and 24dB/oct merges the pair into one 4-pole
+    /// filter run from Filter A. MOD-7 wires its filters on a patch panel, so its routing
+    /// offers only Parallel and 4-Pole.</item>
+    /// <item><b>A bypassed filter</b> "has no effect on the input signal". Filter A is in the
+    /// path under every routing, so bypass is the one thing that takes it out.</item>
+    /// <item><b>A pair with both filters out</b> takes the pair's shared filter modulation
+    /// with it: there is nothing left for that modulation to move.</item>
+    /// <item><b>Oscillator 2 of a one-oscillator HD-1 program.</b> In Single and Drums modes
+    /// only Oscillator 1 sounds, so every OSC2 section is inert, its filters included.</item>
+    /// </list>
+    /// Anything the tables don't make certain stays in. A control wrongly left off the page is
+    /// a surprise on stage, which is worse than one that turns out to do nothing.
+    /// </summary>
+    private static HashSet<string> OutOfSignalPath(IReadOnlyList<RecordSection> sections)
+    {
+        var titles = sections.Select(s => s.Title).ToHashSet(StringComparer.Ordinal);
+        var silent = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var s in sections)
+        {
+            // A pair's shared section ("EXi1 AL-1: Filter", "OSC1 Filter") holds its routing.
+            if (s.Title.EndsWith("Filter", StringComparison.Ordinal)
+                && s.Values.FirstOrDefault(v => v.Field.Name == "Routing") is { } routing
+                && !RoutesThroughFilterB(routing))
+                silent.Add(s.Title + " B");
+
+            if (!s.Title.Contains("Filter", StringComparison.Ordinal)) continue;
+            var bypass = s.Values.Where(v => v.Field.Name == "Bypass").ToList();
+            if (bypass.Count > 0 && bypass[0].Raw == 1) silent.Add(s.Title);
+
+            // MOD-7's table files Filter B's bypass inside Filter A — its parameter list names
+            // it Bypass B — so that section carries two flags: the first is A's, the second B's.
+            if (bypass.Count > 1 && bypass[1].Raw == 1 && s.Title.EndsWith(" Filter A", StringComparison.Ordinal))
+                silent.Add(s.Title[..^1] + "B");
+        }
+
+        foreach (var pair in titles.Where(t => t.EndsWith("Filter", StringComparison.Ordinal)))
+            if (titles.Contains(pair + " A") && silent.Contains(pair + " A")
+                && (!titles.Contains(pair + " B") || silent.Contains(pair + " B")))
+                silent.Add(pair);
+
+        // HD-1 Oscillator Mode: 0 Single, 1 Double, 2 Drums, 5 Double Drums.
+        if (sections.FirstOrDefault(s => s.Title == "Common")?.Values
+                    .FirstOrDefault(v => v.Field.Name == "Oscillator Mode") is { Raw: 0 or 2 })
+            silent.UnionWith(titles.Where(t => t.StartsWith("OSC2 ", StringComparison.Ordinal)));
+
+        return silent;
+    }
+
+    // The two routing shapes in the vendor tables: the four-way Single/Serial/Parallel/24dB·oct
+    // field (0–3) and MOD-7's one-bit Parallel/4-Pole field. Any other shape keeps Filter B in.
+    private static bool RoutesThroughFilterB(ParamValue routing) => routing.Field.Max switch
+    {
+        3 => routing.Raw is 1 or 2,   // Serial or Parallel
+        1 => routing.Raw == 0,        // Parallel
+        _ => true,
+    };
+
+    internal static IReadOnlyList<string> Engines(ProgramInfo info) =>
         info.ExiEngine is { } e and > 0
             ? new[] { ExiEngines.Name(e), info.ExiEngine2 is { } e2 and > 0 ? ExiEngines.Name(e2) : "" }
             : new[] { "HD-1", "" };

@@ -107,6 +107,23 @@ internal static class GigFile
 }
 
 /// <summary>
+/// Locates the optional 20260910.PCG export. It holds two combis named TOM SAWYER, and the one
+/// at USER-A #116 (not USER-F #008, which set list 000 loads) exposed two gig-sheet accuracy
+/// bugs on 2026-09-10: routings on a Filter B that the program's 24dB/oct routing switches out
+/// were listed as live, and a ninth control cut by the eight-source cap was then reported as
+/// unused. Silently absent-safe.
+/// </summary>
+internal static class TomSawyerFile
+{
+    public static PcgFile? Parse()
+    {
+        var path = System.IO.Path.Combine(
+            System.IO.Path.GetDirectoryName(Sample.Path)!, "20260910.PCG");
+        return File.Exists(path) ? PcgReader.Parse(File.ReadAllBytes(path)) : null;
+    }
+}
+
+/// <summary>
 /// Locates the optional single-program pack (ONETHINGLEADS.PCG — one EXi program in USER-G,
 /// no combi or set-list sections at all; the file that exposed the absent-section compat
 /// bug, 2026-07-22). Silently absent-safe.
