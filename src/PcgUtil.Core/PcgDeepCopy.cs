@@ -33,7 +33,14 @@ public sealed record DeepCopyProgramMapping(
     int SourceBank, int SourceIndex,
     int DestinationBank, int DestinationIndex,
     string Name,
-    IReadOnlyList<int> Timbres);
+    IReadOnlyList<int> Timbres)
+{
+    /// <summary>A reuse that is <em>not</em> byte-identical: the destination holds a program
+    /// of the same name and engine type at the very same address (typically a factory program
+    /// the destination's model revised), and the caller asked to keep the destination's
+    /// version instead of carrying the source's copy along.</summary>
+    public bool KeepsDestinationVersion { get; init; }
+}
 
 /// <summary>A timbre the deep copy leaves byte-for-byte as it came from the source.</summary>
 public sealed record DeepCopyTimbreSkip(
@@ -89,7 +96,8 @@ public sealed class DeepCopyPlan
 public static class PcgDeepCopy
 {
     public static DeepCopyPlan Plan(PcgFile source, int srcBank, int srcIndex,
-                                    PcgFile destination, int? hd1ProgramBank, int? exiProgramBank)
+                                    PcgFile destination, int? hd1ProgramBank, int? exiProgramBank,
+                                    bool keepDestinationVersions = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(destination);
@@ -151,7 +159,10 @@ public static class PcgDeepCopy
             }
             var mapping = FindIdenticalProgram(source, sourceBank, dep.Number, destination, dstCatalog, type.Value) is { } hit
                 ? new DeepCopyProgramMapping(DeepCopyProgramAction.Reuse, type.Value, sourceBank, dep.Number, hit.Bank, hit.Index, dep.Name, dep.Timbres)
-                : new DeepCopyProgramMapping(DeepCopyProgramAction.Copy, type.Value, sourceBank, dep.Number, -1, -1, dep.Name, dep.Timbres);
+                : keepDestinationVersions && HasSameNameAtSameAddress(dstCatalog, sourceBank, dep.Number, dep.Name, type.Value)
+                    ? new DeepCopyProgramMapping(DeepCopyProgramAction.Reuse, type.Value, sourceBank, dep.Number, sourceBank, dep.Number, dep.Name, dep.Timbres)
+                        { KeepsDestinationVersion = true }
+                    : new DeepCopyProgramMapping(DeepCopyProgramAction.Copy, type.Value, sourceBank, dep.Number, -1, -1, dep.Name, dep.Timbres);
             mappings.Add(mapping);
             if (mapping.Action == DeepCopyProgramAction.Copy)
                 pendingByType[type.Value].Add(mapping);
@@ -227,6 +238,18 @@ public static class PcgDeepCopy
         if (dstCatalog.ProgramBankTypes[bank.Value] != role)
             throw new InvalidOperationException(
                 $"{PcgBankLabels.Program(bank.Value)} is not {PcgBankIdentity.TypeLabelWithArticle(role)} bank.");
+    }
+
+    // The destination holds a real (non-placeholder) program of the same name, in a bank of the
+    // same engine type, at the same bank and number as the source program.
+    internal static bool HasSameNameAtSameAddress(PcgCatalog dstCatalog, int bank, int index, string name, ProgramBankType type)
+    {
+        if (bank < 0 || bank >= dstCatalog.ProgramBanks.Count || dstCatalog.ProgramBankTypes[bank] != type)
+            return false;
+        var names = dstCatalog.ProgramBanks[bank];
+        return index >= 0 && index < names.Count
+            && !PcgOrganizer.IsProgramPlaceholder(names[index])
+            && string.Equals(names[index].Trim(), name.Trim(), StringComparison.Ordinal);
     }
 
     // First destination program record byte-identical to the source record, or null. Only

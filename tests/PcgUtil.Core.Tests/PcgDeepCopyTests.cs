@@ -235,6 +235,75 @@ public class PcgDeepCopyTests
 
     // Renames the first internally played program of the test combi in the SOURCE file so
     // exactly one dependency is byte-unique (everything else reuses on a same-sample copy).
+    // ----- Keep the destination's version of a same-name, same-slot program -----
+
+    // A source whose first internal program differs from the destination's in one settings
+    // byte but keeps its name and address — what a model revision of a factory program looks like.
+    private static (PcgFile Source, int Bank, int Number) SourceWithOneRevisedProgram()
+    {
+        var pristine = Sample.Parse();
+        var combi = CombiReader.Read(pristine).Single(c => c.Bank == SrcCombiBank && c.Index == SrcCombiIndex);
+        var timbre = combi.Timbres.First(t => t.UsesInternalProgram);
+        int bank = PcgCatalog.ProgramBankIndexForPcgId(timbre.ProgramBankPcgId);
+        var (start, size, _) = PcgEditor.LocateBank(pristine, "PRG1", bank);
+        var data = (byte[])pristine.Data.Clone();
+        data[start + (long)timbre.ProgramNumber * size + 1000] ^= 0x01;
+        return (PcgReader.Parse(data), bank, timbre.ProgramNumber);
+    }
+
+    [Fact]
+    public void A_revised_program_is_copied_by_default()
+    {
+        var (source, bank, number) = SourceWithOneRevisedProgram();
+        var plan = PcgDeepCopy.Plan(source, SrcCombiBank, SrcCombiIndex, Sample.Parse(), Hd1Bank, ExiBank);
+
+        var copy = Assert.Single(plan.Copies);
+        Assert.Equal((bank, number), (copy.SourceBank, copy.SourceIndex));
+        Assert.DoesNotContain(plan.Programs, m => m.KeepsDestinationVersion);
+    }
+
+    [Fact]
+    public void Keeping_destination_versions_leaves_the_revised_program_where_it_is()
+    {
+        var (source, bank, number) = SourceWithOneRevisedProgram();
+        var destination = Sample.Parse();
+
+        var plan = PcgDeepCopy.Plan(source, SrcCombiBank, SrcCombiIndex, destination, Hd1Bank, ExiBank,
+                                    keepDestinationVersions: true);
+
+        Assert.Null(plan.Error);
+        Assert.Empty(plan.Copies);
+        var kept = Assert.Single(plan.Programs, m => m.KeepsDestinationVersion);
+        Assert.Equal((bank, number, bank, number),
+            (kept.SourceBank, kept.SourceIndex, kept.DestinationBank, kept.DestinationIndex));
+
+        var editedBytes = PcgEditor.CopyCombiDeepAcross(source, destination, DstCombiBank, 0, plan);
+        AssertAllLeafChecksumsValid(destination, editedBytes);
+
+        // No program record changed anywhere: the destination keeps its own version.
+        var programs = destination.FindFirst("PRG1")!;
+        Assert.Equal(destination.Data.AsSpan((int)programs.DataOffset, (int)programs.Size).ToArray(),
+                     editedBytes.AsSpan((int)programs.DataOffset, (int)programs.Size).ToArray());
+
+        // And the copied combi still points at that address.
+        var edited = CombiReader.Read(PcgReader.Parse(editedBytes)).Single(c => c.Bank == DstCombiBank && c.Index == 0);
+        var original = CombiReader.Read(source).Single(c => c.Bank == SrcCombiBank && c.Index == SrcCombiIndex);
+        foreach (var t in kept.Timbres)
+            Assert.Equal((original.Timbres[t].ProgramBankPcgId, original.Timbres[t].ProgramNumber),
+                         (edited.Timbres[t].ProgramBankPcgId, edited.Timbres[t].ProgramNumber));
+    }
+
+    [Fact]
+    public void A_renamed_program_is_never_treated_as_the_destinations_version()
+    {
+        var (source, _) = SourceWithOneRenamedProgram();
+        var plan = PcgDeepCopy.Plan(source, SrcCombiBank, SrcCombiIndex, Sample.Parse(), Hd1Bank, ExiBank,
+                                    keepDestinationVersions: true);
+
+        Assert.Single(plan.Copies);
+        Assert.DoesNotContain(plan.Programs, m => m.KeepsDestinationVersion);
+    }
+
     private static (PcgFile Source, string RenamedProgram) SourceWithOneRenamedProgram()
     {
         var source = Sample.Parse();

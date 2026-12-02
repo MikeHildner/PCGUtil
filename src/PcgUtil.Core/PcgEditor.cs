@@ -362,6 +362,16 @@ public static class PcgEditor
                         "The plan no longer matches the destination file — recompute it and try again.");
                 writes.Add((srcOffset, dstOffset, srcSize));
             }
+            else if (m.KeepsDestinationVersion)
+            {
+                // Same name at the same address, by request — the bytes are allowed to differ.
+                if (m.DestinationBank != m.SourceBank || m.DestinationIndex != m.SourceIndex ||
+                    !string.Equals(PcgText.ReadFixedString(source.Data, srcOffset, BankNameLength).Trim(),
+                                   PcgText.ReadFixedString(destination.Data, dstOffset, BankNameLength).Trim(),
+                                   StringComparison.Ordinal))
+                    throw new InvalidOperationException(
+                        "The plan no longer matches the destination file — recompute it and try again.");
+            }
             else if (!source.Data.AsSpan((int)srcOffset, srcSize)
                          .SequenceEqual(destination.Data.AsSpan((int)dstOffset, dstSize)))
             {
@@ -779,9 +789,12 @@ public static class PcgEditor
         data[refOffset + 2] = (byte)((data[refOffset + 2] & 0x80) | (index & 0x7F));
     }
 
-    // Every edit ends here: recompute per-chunk checksums so the hardware accepts the file.
+    // Every edit ends here: bring the set-list name directory back in step with the set-list
+    // records (so slot and list edits never leave it stale), then recompute per-chunk checksums
+    // so the hardware accepts the file.
     internal static byte[] Finalized(PcgFile pcg, byte[] data)
     {
+        SetListNameDirectory.Sync(pcg, data);
         PcgChecksum.Recompute(pcg, data);
         return data;
     }
@@ -846,6 +859,88 @@ public static class PcgEditor
         var data = (byte[])destination.Data.Clone();
         Array.Copy(source.Data, srcOffset, data, dstOffset, dstSize);
         return Finalized(destination, data);
+    }
+
+    /// <summary>
+    /// Why <see cref="ChangeEmptyProgramBankType"/> can't run on a bank, or null when it can.
+    /// The bank must exist, have a known engine type, and hold nothing but Init/empty
+    /// placeholders; and an Init record of the other type must be on hand, either in the
+    /// file itself or in <paramref name="donor"/> (any second file from the same model).
+    /// </summary>
+    public static string? WhyProgramBankTypeCannotChange(PcgFile pcg, int bank, PcgFile? donor = null)
+    {
+        ArgumentNullException.ThrowIfNull(pcg);
+        if (PcgBankIdentity.ProgramBankType(pcg, bank) is not { } current)
+            return "This bank's type can't be read from the file.";
+        var (start, size, count) = LocateBank(pcg, "PRG1", bank);
+        for (int i = 0; i < count; i++)
+            if (!PcgOrganizer.IsProgramPlaceholder(PcgText.ReadFixedString(pcg.Data, start + (long)i * size, BankNameLength)))
+                return "Only an empty bank can change type — this one still holds programs.";
+        var target = Other(current);
+        if (FindInitProgramRecord(pcg, target, size) is null &&
+            (donor is null || FindInitProgramRecord(donor, target, size) is null))
+            return $"No Init {PcgBankIdentity.TypeLabel(target)} program is on hand to fill the bank with. " +
+                   $"Open a second file that has a free {PcgBankIdentity.TypeLabel(target)} slot (Copy tab) and try again.";
+        return null;
+    }
+
+    /// <summary>
+    /// Returns a copy with an <em>empty</em> program bank switched to the other engine type
+    /// (HD-1 ↔ EXi): the bank's chunk id changes and every record becomes an Init program of
+    /// the new type, taken verbatim from an Init record the instrument itself wrote — the
+    /// commonest one in this file's banks of that type, else in <paramref name="donor"/>'s.
+    /// Nothing else moves. This is what the instrument's own "set program bank type" does to
+    /// an empty bank, done in the file.
+    /// </summary>
+    public static byte[] ChangeEmptyProgramBankType(PcgFile pcg, int bank, PcgFile? donor = null)
+    {
+        if (WhyProgramBankTypeCannotChange(pcg, bank, donor) is { } why)
+            throw new InvalidOperationException(why);
+
+        var target = Other(PcgBankIdentity.ProgramBankType(pcg, bank)!.Value);
+        var (start, size, count) = LocateBank(pcg, "PRG1", bank);
+        var init = FindInitProgramRecord(pcg, target, size) ?? FindInitProgramRecord(donor!, target, size)!;
+        var chunk = PcgBankIdentity.CanonicalBanks(pcg, "PRG1")[bank]!;
+
+        var data = (byte[])pcg.Data.Clone();
+        System.Text.Encoding.ASCII.GetBytes(target == ProgramBankType.Exi ? "MBK1" : "PBK1")
+            .CopyTo(data, (int)chunk.Offset);
+        for (int i = 0; i < count; i++)
+            init.CopyTo(data, start + (long)i * size);
+        return Finalized(pcg, data);
+    }
+
+    private static ProgramBankType Other(ProgramBankType type) =>
+        type == ProgramBankType.Hd1 ? ProgramBankType.Exi : ProgramBankType.Hd1;
+
+    // The commonest placeholder-named record among a file's banks of one engine type (ties go
+    // to the first seen), or null when it has none of that record size.
+    private static byte[]? FindInitProgramRecord(PcgFile pcg, ProgramBankType type, int recordSize)
+    {
+        var banks = PcgBankIdentity.CanonicalBanks(pcg, "PRG1");
+        var seen = new List<(byte[] Record, int Count)>();
+        for (int bank = 0; bank < banks.Count; bank++)
+        {
+            if (banks[bank] is null || PcgBankIdentity.TypeFromChunkId(banks[bank]!.Id) != type)
+                continue;
+            var (start, size, count) = LocateBank(pcg, "PRG1", bank);
+            if (size != recordSize)
+                continue;
+            for (int i = 0; i < count; i++)
+            {
+                long offset = start + (long)i * size;
+                if (!PcgOrganizer.IsProgramPlaceholder(PcgText.ReadFixedString(pcg.Data, offset, BankNameLength)))
+                    continue;
+                var record = pcg.Data.AsSpan((int)offset, size);
+                int at = -1;
+                for (int s = 0; s < seen.Count && at < 0; s++)
+                    if (record.SequenceEqual(seen[s].Record))
+                        at = s;
+                if (at < 0) seen.Add((record.ToArray(), 1));
+                else seen[at] = (seen[at].Record, seen[at].Count + 1);
+            }
+        }
+        return seen.Count == 0 ? null : seen.MaxBy(s => s.Count).Record;
     }
 
     // Cross-file copies land raw bytes at computed offsets, so mismatched record layouts

@@ -14,7 +14,9 @@ reordering, deep merges, song retargeting, program-effect copies, and rule-based
 
 Outstanding: **§21, §22 and §23** — the read-only readouts (effect settings, program settings,
 the gig sheet). Nothing there writes to a file; what they need is a compare against the
-instrument's own screens.
+instrument's own screens. Also **§24** (Song Kit), **§25** (set-list names in the file
+browser) **§26** (bank type change) and **§27** (deep copy keeping this file's
+version), which write and still need their instrument pass.
 
 This file is the **internal tracker**: per-section Status lines record what has been verified
 on our own hardware, and items may reference patches from our sample file. The public,
@@ -402,6 +404,59 @@ sits in). Both are new, so they are worth a careful look on the panel.
       one it wrote, plus a set list that plays them. Same sounds as before.
 - [ ] The **chord chart** PDF against the record: play through it. Chords marked `?` are the
       ones to correct by ear — the roots should be right even where the thirds are not.
+
+## 25. Set-list names in the file browser
+Status: **verified in code; the behaviour it fixes was measured on hardware 2026-12-01, the
+fix itself is awaiting an instrument check.** A file keeps a second copy of every set-list
+name and slot name (the set-list name directory). The instrument's file browser — where you
+open a file like a folder to load one set list or one slot — lists names from that copy. Up
+to v1.9.1 PCGUtil did not write it, so a renamed list or slot showed its *old* name in the
+browser. Loading was never affected: a full load and a single set-list load both took the
+new names, and the instrument rewrote the copy at its next save (measured with a probe file
+whose list and first slot were renamed). PCGUtil now brings the copy back in step on every
+edit, which also repairs files edited by older versions.
+- [ ] Rename a set list and one of its slots, download, and put the file on the instrument.
+      In the file browser, open the file and go into its set lists **without loading**: the
+      list shows its **new** name; open the list and the slot shows its new name too.
+- [ ] Move, copy and clear a few slots in another list, download, and open that list in the
+      file browser: the slot names sit in the positions the app shows.
+- [ ] From inside the file, load just that one set list into an empty list: names and sounds
+      are the edited ones.
+- [ ] Load the whole file: no error, set lists read as in the app (same as §2).
+
+## 26. Change an empty program bank's type (HD-1 ↔ EXi)
+Status: **first three checks confirmed on hardware 2026-12-01** (an empty HD-1 bank switched
+to EXi and given four EXi programs by a deep combi copy: the file loaded, the bank shows as
+EXi, the combi sounds like the original). The neighbour spot-check and the save-and-reopen
+check are still open. Program records only fit a bank of their own engine type, so a file whose free
+banks are all HD-1 has nowhere to put an EXi program. On the Programs tab, in Edit mode, an
+**empty** bank now offers **Make this an EXi bank** / **Make this an HD-1 bank**: the bank's
+type flips and every slot becomes an Init program of the new type, copied from an Init slot
+the instrument itself wrote (in this file, or in the second file open on the Copy tab).
+Nothing else in the file moves. This is new ground: no earlier write changed a bank's type.
+- [ ] Switch an empty HD-1 bank to EXi, download, and load the whole file: **no file error**.
+- [ ] On the instrument the bank shows as an **EXi** bank and every slot reads as an Init EXi
+      program; selecting one plays (or stays silent) like any other Init EXi program.
+- [ ] Copy an EXi program (or a combi + its programs) into the switched bank, load, and play
+      it: it sounds like the original.
+- [ ] Spot-check a neighbouring bank and a set list: same sounds as before.
+- [ ] Save from the instrument and open that file in the app: the bank still reads as EXi.
+
+## 27. Deep copy: keep this file's version of a same-name program
+Status: **verified in code; instrument check pending.** A deep combi copy reuses a program
+already in the destination only when it is byte-identical. When a newer instrument has
+revised a factory program (same name, same slot, slightly different settings), that rule
+drags the older copy along into a user bank for every combi that uses it. On the Copy tab,
+"Combi + its programs" now has a checkbox, off by default: **Keep this file's version of a
+program with the same name in the same slot.** With it on, such a program is not copied; the
+combi keeps pointing at the same address and plays the destination's version. Leave it off
+if you edited a factory program in place and want your edit to travel.
+- [ ] Copy a combi that layers a revised factory program, checkbox **on**: the plan lists it
+      as "keeps", no copy of it lands in a user bank, and on the instrument the combi's layer
+      shows the factory address and plays.
+- [ ] Same combi, checkbox **off**: the older copy lands in the chosen bank and the layer
+      points there (the behaviour before this option).
+- [ ] A program you renamed is still copied either way.
 
 ## Known limitation
 - A song track whose program was **overwritten** (paste/clear, not moved) keeps pointing at

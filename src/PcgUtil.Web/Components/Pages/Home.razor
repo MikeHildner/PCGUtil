@@ -1289,6 +1289,12 @@
                                 <button type="button" class="btn btn-sm btn-outline-secondary"
                                         title="Move empty slots to the end — every song keeps its sound"
                                         @onclick="CompactProgramBank">Compact</button>
+                                @if (ProgramBankTypeSwitchLabel() is { } switchLabel)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            title="This bank is empty, so it can change engine type. Every slot becomes an Init program of the new type; nothing else in the file moves."
+                                            @onclick="ChangeProgramBankType">@switchLabel</button>
+                                }
                                 <button type="button" class="btn btn-sm @(_showRepoint ? "btn-secondary" : "btn-outline-secondary")"
                                         title="Bulk re-point references: everything that plays these programs plays other ones instead"
                                         @onclick="ToggleRepoint">Re-point references…</button>
@@ -1296,6 +1302,11 @@
                         }
                     </div>
                 </div>
+
+                @if (_bankTypeNotice is not null)
+                {
+                    <div class="alert alert-warning py-2 small">@_bankTypeNotice</div>
+                }
 
                 @if (_editMode && _showRepoint)
                 {
@@ -1913,6 +1924,14 @@
                                             {
                                                 <div class="alert alert-warning py-1 px-2 my-1">@plan.Error</div>
                                             }
+                                            <div class="form-check my-1">
+                                                <input class="form-check-input" type="checkbox" id="deepKeepOwn" checked="@_crossDeepKeepOwn"
+                                                       @onchange="e => { _crossDeepKeepOwn = e.Value is true; _crossDeepPlan = null; }" />
+                                                <label class="form-check-label" for="deepKeepOwn"
+                                                       title="When this file already has a program of the same name in the same slot, keep it instead of bringing the other file's copy along. Useful when a newer instrument revised a factory program. Leave off if you edited a factory program in place and want your edit.">
+                                                    Keep this file's version of a program with the same name in the same slot
+                                                </label>
+                                            </div>
                                             <ul class="my-1">
                                                 @foreach (var m in plan.Copies)
                                                 {
@@ -1925,8 +1944,8 @@
                                                 @foreach (var m in plan.Reused)
                                                 {
                                                     <li>
-                                                        <strong>@m.Name</strong> — reuses @PcgBankLabels.Program(m.DestinationBank) #@m.DestinationIndex.ToString("D3")
-                                                        <span class="text-body-secondary">(identical program already in this file) T@(string.Join(", T", m.Timbres.Select(t => t + 1)))</span>
+                                                        <strong>@m.Name</strong> — @(m.KeepsDestinationVersion ? "keeps" : "reuses") @PcgBankLabels.Program(m.DestinationBank) #@m.DestinationIndex.ToString("D3")
+                                                        <span class="text-body-secondary">(@(m.KeepsDestinationVersion ? "this file's own version — same name, same slot, different settings" : "identical program already in this file")) T@(string.Join(", T", m.Timbres.Select(t => t + 1)))</span>
                                                     </li>
                                                 }
                                             </ul>
@@ -6067,8 +6086,13 @@
             return null;
         _crossDeepHd1Bank = SanitizeDeepBank(_crossDeepHd1Bank, ProgramBankType.Hd1);
         _crossDeepExiBank = SanitizeDeepBank(_crossDeepExiBank, ProgramBankType.Exi);
-        return _crossDeepPlan ??= PcgDeepCopy.Plan(_srcPcg, sel.Bank, sel.Index, _pcg, _crossDeepHd1Bank, _crossDeepExiBank);
+        return _crossDeepPlan ??= PcgDeepCopy.Plan(_srcPcg, sel.Bank, sel.Index, _pcg, _crossDeepHd1Bank, _crossDeepExiBank,
+                                                   _crossDeepKeepOwn);
     }
+
+    // Copy tab only: a same-name program in the same slot of this file stands in for the
+    // source's copy (off by default — an in-place edit of a factory program would be lost).
+    bool _crossDeepKeepOwn;
 
     // Keeps a per-type deep-copy bank choice valid (present + right engine type); falls
     // back to the type's default bank when the choice no longer holds.
@@ -6857,6 +6881,41 @@
         if (_pcg is null) return;
         if (PcgOrganizer.SortProgramBankByName(_pcg, _selectedProgramBank) is { } edited)
             ApplyEdit(edited, $"Sort {PcgBankLabels.Program(_selectedProgramBank)} A–Z");
+    }
+
+    string? _bankTypeNotice;
+
+    // "Make this an EXi bank" / "Make this an HD-1 bank" — offered only while the selected
+    // bank holds nothing but Init/empty slots (the instrument's own rule for changing type).
+    string? ProgramBankTypeSwitchLabel()
+    {
+        if (_catalog is null || _selectedProgramBank < 0 || _selectedProgramBank >= _catalog.ProgramBanks.Count)
+            return null;
+        var names = _catalog.ProgramBanks[_selectedProgramBank];
+        if (names.Count == 0 || _catalog.ProgramBankTypes[_selectedProgramBank] is not { } type)
+            return null;
+        foreach (var name in names)
+            if (!PcgOrganizer.IsProgramPlaceholder(name))
+                return null;
+        return type == ProgramBankType.Hd1 ? "Make this an EXi bank" : "Make this an HD-1 bank";
+    }
+
+    void ChangeProgramBankType()
+    {
+        if (_pcg is null) return;
+        try
+        {
+            var label = ProgramBankTypeSwitchLabel() ?? "Change bank type";
+            // The second file (Copy tab), when one is open, can lend an Init program of the
+            // new type if this file has none of its own.
+            ApplyEdit(PcgEditor.ChangeEmptyProgramBankType(_pcg, _selectedProgramBank, _srcPcg),
+                $"{PcgBankLabels.Program(_selectedProgramBank)}: {label.Replace("Make this", "now").Replace(" bank", "")}");
+            _bankTypeNotice = null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _bankTypeNotice = ex.Message;
+        }
     }
 
     void CompactProgramBank()

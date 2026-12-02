@@ -358,6 +358,50 @@
     </ul>
   </section>
 
+  <section>
+    <h2>25. Set-list names in the file browser <span class="hint">needs the instrument&#39;s open-a-file view</span></h2>
+    <p class="hint">A file keeps a second copy of every set-list name and slot name. The instrument&#39;s file
+    browser — where you open a file like a folder to load one set list or one slot — lists names from
+    that copy. PCGUtil keeps it in step with your edits, and repairs files edited by versions up to 1.9.1,
+    which left old names showing there (loading was never affected).</p>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Rename a set list and one of its slots, download, and put the file on the instrument. In the file browser, open the file and go into its set lists <strong>without loading</strong>: the list shows its <strong>new</strong> name; open the list and the slot shows its new name too.</span></label></li>
+      <li><label><input type="checkbox"><span>Move, copy and clear a few slots in another list, download, and open that list in the file browser: the slot names sit in the positions the app shows.</span></label></li>
+      <li><label><input type="checkbox"><span>From inside the file, load just that one set list into an empty list: names and sounds are the edited ones.</span></label></li>
+      <li><label><input type="checkbox"><span>Load the whole file: no error, and the set lists read as they do in the app.</span></label></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>26. Change an empty program bank&#39;s type <span class="hint">HD-1 ↔ EXi</span></h2>
+    <p class="hint">Program records only fit a bank of their own engine type, so a file whose free banks are
+    all HD-1 has nowhere to put an EXi program. On the Programs tab, in Edit mode, an <strong>empty</strong>
+    bank offers <strong>Make this an EXi bank</strong> / <strong>Make this an HD-1 bank</strong>: the type
+    flips and every slot becomes an Init program of the new type, copied from an Init slot the instrument
+    itself wrote (in this file, or in the second file open on the Copy tab). Nothing else moves.</p>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Switch an empty HD-1 bank to EXi, download, and load the whole file: <strong>no file error</strong>.</span></label></li>
+      <li><label><input type="checkbox"><span>On the instrument the bank shows as an <strong>EXi</strong> bank and every slot reads as an Init EXi program.</span></label></li>
+      <li><label><input type="checkbox"><span>Copy an EXi program (or a combi + its programs) into the switched bank, load, and play it: it sounds like the original.</span></label></li>
+      <li><label><input type="checkbox"><span>Spot-check a neighbouring bank and a set list: same sounds as before.</span></label></li>
+      <li><label><input type="checkbox"><span>Save from the instrument and open that file in the app: the bank still reads as EXi.</span></label></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>27. Deep copy: keep this file&#39;s version <span class="hint">same name, same slot</span></h2>
+    <p class="hint">A deep combi copy reuses a program already in your file only when it is byte-identical.
+    When a newer instrument has revised a factory program, that rule brings the older copy along for every
+    combi that uses it. On the Copy tab, <strong>Combi + its programs</strong> has a checkbox, off by default:
+    <strong>Keep this file&#39;s version of a program with the same name in the same slot.</strong> Leave it off
+    if you edited a factory program in place and want your edit to travel.</p>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Copy a combi that layers a revised factory program, checkbox <strong>on</strong>: the plan lists it as &quot;keeps&quot;, no copy of it lands in a user bank, and on the instrument the layer shows the factory address and plays.</span></label></li>
+      <li><label><input type="checkbox"><span>Same combi, checkbox <strong>off</strong>: the older copy lands in the bank you chose and the layer points there.</span></label></li>
+      <li><label><input type="checkbox"><span>A program you renamed is still copied either way.</span></label></li>
+    </ul>
+  </section>
+
   <div class="note warn">
     <strong>Known limitation.</strong> If you <em>overwrite</em> a program a song track uses (paste or
     clear, rather than move it), the track keeps its slot and will play whatever now lives there —
