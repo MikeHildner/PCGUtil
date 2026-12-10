@@ -154,6 +154,26 @@ public static class PcgEditor
         return Finalized(pcg, data);
     }
 
+    /// <summary>Returns a copy with the volume (0–127) of every slot in one set list rewritten:
+    /// the slots that hold a sound, and — with <paramref name="includeEmpty"/> — the empty ones
+    /// too, so a slot filled later starts at the same level. Nothing else in a slot changes.</summary>
+    public static byte[] SetSetListVolume(PcgFile pcg, int setListIndex, int volume, bool includeEmpty = false)
+    {
+        if (volume is < 0 or > 127)
+            throw new ArgumentOutOfRangeException(nameof(volume), volume, "Slot volume is 0–127.");
+        var layout = GetLayout(pcg);
+        ValidateSlot(layout, setListIndex, 0, nameof(setListIndex));
+
+        var slots = SetListReader.Read(pcg)[setListIndex].Slots;
+        var data = (byte[])pcg.Data.Clone();
+        foreach (var slot in slots)
+        {
+            if (slot.IsEmpty && !includeEmpty) continue;
+            data[SlotOffset(layout, setListIndex, slot.Index) + SetListReader.SlotRefOffset + 4] = (byte)volume;
+        }
+        return Finalized(pcg, data);
+    }
+
     /// <summary>Returns a copy with a slot's hold time rewritten (an index into
     /// <see cref="SetListHoldTimes"/>, 0–22).</summary>
     public static byte[] SetSetListSlotHoldTime(PcgFile pcg, int setListIndex, int slot, int holdTimeIndex)

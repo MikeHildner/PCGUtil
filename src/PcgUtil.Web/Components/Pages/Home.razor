@@ -734,6 +734,18 @@
                         <input class="form-control form-control-sm fw-semibold" style="max-width:22rem" maxlength="24"
                                value="@sl.Name" placeholder="(set list name)"
                                @onchange="@(e => RenameCurrentSetList(e.Value?.ToString()))" />
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <label class="small text-body-secondary mb-0" for="listVolume">Volume, every slot</label>
+                            <input id="listVolume" type="number" min="0" max="127" class="form-control form-control-sm"
+                                   style="width:5rem" @bind="_listVolume" />
+                            <div class="form-check mb-0">
+                                <input class="form-check-input" type="checkbox" id="listVolumeEmpty" @bind="_listVolumeEmpty" />
+                                <label class="form-check-label small" for="listVolumeEmpty"
+                                       title="Empty slots get the same volume, so a song you add later starts at this level">and empty slots</label>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="listVolumeApply"
+                                    @onclick="SetCurrentSetListVolume">Set</button>
+                        </div>
                     }
                     else
                     {
@@ -3956,6 +3968,16 @@
     {
         if (_pcg is null) return;
         ApplyEdit(PcgEditor.RenameSetList(_pcg, _selectedSetList, name ?? string.Empty), "Rename set list");
+    }
+
+    int _listVolume = 127;
+    bool _listVolumeEmpty;
+
+    void SetCurrentSetListVolume()
+    {
+        if (_pcg is null) return;
+        ApplyEdit(PcgEditor.SetSetListVolume(_pcg, _selectedSetList, Math.Clamp(_listVolume, 0, 127), _listVolumeEmpty),
+                  "Set list volume");
     }
 
     void StartCopy(SetListSlot slot)

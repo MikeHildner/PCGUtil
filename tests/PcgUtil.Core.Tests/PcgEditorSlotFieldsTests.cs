@@ -112,6 +112,55 @@ public class PcgEditorSlotFieldsTests
         AssertChecksumsValid(pcg, edited);
     }
 
+    [Fact]
+    public void SetListVolume_sets_every_used_slot_and_leaves_empty_slots_and_other_lists_alone()
+    {
+        var pcg = Sample.Parse();
+        var before = SetListReader.Read(pcg);
+        Assert.Contains(before[0].Slots, s => !s.IsEmpty);
+        Assert.Contains(before[0].Slots, s => s.IsEmpty);
+
+        var edited = PcgEditor.SetSetListVolume(pcg, 0, 95);
+        var after = SetListReader.Read(PcgReader.Parse(edited));
+
+        foreach (var (was, now) in before[0].Slots.Zip(after[0].Slots))
+        {
+            Assert.Equal(was.IsEmpty ? was.Volume : 95, now.Volume);
+            Assert.Equal(was.Name, now.Name);
+            Assert.Equal(was.Reference.Kind, now.Reference.Kind);
+            Assert.Equal(was.Reference.Bank, now.Reference.Bank);
+            Assert.Equal(was.Reference.Index, now.Reference.Index);
+            Assert.Equal(was.Color, now.Color);
+            Assert.Equal(was.Transpose, now.Transpose);
+            Assert.Equal(was.HoldTimeIndex, now.HoldTimeIndex);
+        }
+        for (int list = 1; list < before.Count; list++)
+            Assert.Equal(before[list].Slots.Select(s => s.Volume), after[list].Slots.Select(s => s.Volume));
+
+        // Only volume bytes moved: one per used slot at most (plus checksums).
+        int used = before[0].Slots.Count(s => !s.IsEmpty && s.Volume != 95);
+        int changed = pcg.Data.Zip(edited).Count(p => p.First != p.Second);
+        Assert.InRange(changed, used, used + 2);
+        AssertChecksumsValid(pcg, edited);
+    }
+
+    [Fact]
+    public void SetListVolume_can_include_empty_slots_and_rejects_bad_values()
+    {
+        var pcg = Sample.Parse();
+
+        var edited = PcgEditor.SetSetListVolume(pcg, 0, 95, includeEmpty: true);
+        var after = SetListReader.Read(PcgReader.Parse(edited));
+
+        Assert.All(after[0].Slots, s => Assert.Equal(95, s.Volume));
+        Assert.Equal(SetListReader.Read(pcg)[0].Slots.Select(s => s.IsEmpty), after[0].Slots.Select(s => s.IsEmpty));
+        AssertChecksumsValid(pcg, edited);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => PcgEditor.SetSetListVolume(pcg, 0, 128));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PcgEditor.SetSetListVolume(pcg, 0, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PcgEditor.SetSetListVolume(pcg, 999, 95));
+    }
+
     // Transpose is the split field: semitones ×32 across byte 5 (low) and the bank byte's
     // top 3 bits — the probe stored +8 as B1 0x20 / B5 0x00 and −1 as 0xE0 / 0xE0.
     [Fact]

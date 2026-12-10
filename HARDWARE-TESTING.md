@@ -15,8 +15,9 @@ reordering, deep merges, song retargeting, program-effect copies, and rule-based
 Outstanding: **§21, §22 and §23** — the read-only readouts (effect settings, program settings,
 the gig sheet). Nothing there writes to a file; what they need is a compare against the
 instrument's own screens. Also **§24** (Song Kit), **§25** (set-list names in the file
-browser) **§26** (bank type change) and **§27** (deep copy keeping this file's
-version), which write and still need their instrument pass.
+browser) **§26** (bank type change), **§27** (deep copy keeping this file's
+version) and **§28** (one volume for a whole set list), which write and still need their
+instrument pass.
 
 This file is the **internal tracker**: per-section Status lines record what has been verified
 on our own hardware, and items may reference patches from our sample file. The public,
@@ -457,6 +458,20 @@ if you edited a factory program in place and want your edit to travel.
 - [ ] Same combi, checkbox **off**: the older copy lands in the chosen bank and the layer
       points there (the behaviour before this option).
 - [ ] A program you renamed is still copied either way.
+
+## 28. Set one volume for every slot in a set list
+Status: **load and save round trip confirmed on hardware 2026-12-10** (a list set to 95 loaded,
+and the instrument's own save still held 95 in all 128 slots); the three checks below are
+still open. Slot volume could only be set one
+slot at a time. In Edit mode the set-list toolbar now has **Volume, every slot**: type a value
+(0–127) and press **Set**, and every slot that holds a sound takes it. Tick **and empty
+slots** to write the empty ones too, so a song added later starts at the same level. Only the
+volume changes; names, sounds, colours, transpose and hold times stay.
+- [ ] Set a list to a value other than 127, load, and open three of its slots on the
+      instrument: each shows that volume and sounds quieter than before.
+- [ ] A slot in a different set list still shows its old volume.
+- [ ] With **and empty slots** ticked: assign a sound to an empty slot on the instrument and
+      check which volume it shows.
 
 ## Known limitation
 - A song track whose program was **overwritten** (paste/clear, not moved) keeps pointing at
