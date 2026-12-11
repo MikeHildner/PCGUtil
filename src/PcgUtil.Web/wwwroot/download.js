@@ -120,6 +120,14 @@ window.pcgSetEditMode = (on) => {
     try { localStorage.setItem("pcgEditMode", on ? "1" : "0"); } catch (e) { }
 };
 
+// Simple | Advanced: Simple is the default, so only an explicit "0" means Advanced.
+window.pcgGetSimpleMode = () => {
+    try { return localStorage.getItem("pcgSimpleMode") !== "0"; } catch (e) { return true; }
+};
+window.pcgSetSimpleMode = (on) => {
+    try { localStorage.setItem("pcgSimpleMode", on ? "1" : "0"); } catch (e) { }
+};
+
 // ---- Row drag-to-position (edit mode) ----
 // The whole gesture runs client-side: Blazor Server can't afford a SignalR round trip
 // per dragover, so .NET hears about a drag exactly once, on drop.

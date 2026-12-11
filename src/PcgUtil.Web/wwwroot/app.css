@@ -554,3 +554,38 @@ tr.row-reveal > td {
         background-color: rgba(var(--bs-primary-rgb), 0.18);
     }
 }
+
+/* ----- Text links: quiet by default, underline only on hover or keyboard focus ----- */
+main a:not(.btn):not(.nav-link),
+.btn-link {
+    font-weight: 500;
+    text-decoration: none;
+    border-radius: 0.25rem;
+    transition: color 0.12s ease;
+}
+
+main a:not(.btn):not(.nav-link):hover,
+.btn-link:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 0.22em;
+}
+
+main a:not(.btn):not(.nav-link):focus-visible,
+.btn-link:focus-visible {
+    outline: 2px solid rgba(var(--bs-link-color-rgb), 0.55);
+    outline-offset: 2px;
+    box-shadow: none;
+}
+
+/* A link that moves you somewhere: the arrow nudges on hover. */
+.link-go::after {
+    content: "\2192";
+    display: inline-block;
+    margin-left: 0.3em;
+    transition: transform 0.12s ease;
+}
+
+.link-go:hover::after {
+    transform: translateX(3px);
+}
