@@ -284,6 +284,46 @@ public class RecordParamsTests
                            .Select(v => v.Raw)));
     }
 
+    [Theory]
+    [InlineData("Mod.2 Source", true)]
+    [InlineData("Mod.1 Int.Mod.Source", true)]
+    [InlineData("LFO Int.Mod.Source", true)]
+    [InlineData("Frequency Mod.Source", true)]
+    [InlineData("CC Control1 Source", false)]
+    [InlineData("Mod.1 Int.Mod.Intensity", false)]
+    [InlineData("Source", false)]
+    public void Modulation_source_fields_are_recognised_by_name(string field, bool expected) =>
+        Assert.Equal(expected, RecordParams.IsModulationSource(field));
+
+    /// <summary>
+    /// A modulation source reads as its name, not its list index: finding "vibrato that fades
+    /// in" means reading "LFO3 … EG 4" off the pitch section, which bare numbers hid.
+    /// </summary>
+    [Fact]
+    public void Modulation_sources_read_as_names_from_the_engines_own_list()
+    {
+        var pcg = LoadBackups().FirstOrDefault();
+        if (pcg is null) return;
+
+        int named = 0;
+        foreach (var program in ProgramReader.Read(pcg).Where(p => !p.IsEmpty).Take(400))
+        {
+            string engine = program.ExiEngine is { } e and > 0 ? ExiEngines.Name(e) : "HD-1";
+            foreach (var section in RecordParams.ReadProgram(pcg, program.Bank, program.Index))
+            {
+                if (section.Title.StartsWith("EXi2 ", StringComparison.Ordinal)) continue;
+                foreach (var v in section.Values.Where(v => RecordParams.IsModulationSource(v.Field.Name)))
+                {
+                    if (v.Raw == 0) { Assert.Equal("Off", v.Display); continue; }
+                    if (ParamTables.AmsSource(engine, (int)v.Raw) is not { } name) continue;
+                    Assert.Equal(name, v.Display);
+                    named++;
+                }
+            }
+        }
+        Assert.True(named > 0, "expected at least one named modulation source");
+    }
+
     /// <summary>An HD-1 program shows the sections its edit pages do — and no effect slots.</summary>
     [Fact]
     public void An_HD_1_program_shows_its_oscillator_filter_and_amp_sections()

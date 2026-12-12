@@ -36,11 +36,19 @@ public static class RecordParams
         var (record, recordSize) = PcgEditor.LocateProgram(pcg, bank, index);
         bool exi = PcgBankIdentity.ProgramBankType(pcg, bank) != ProgramBankType.Hd1;
 
+        // Modulation sources are stored as an index into the engine's own source list; the
+        // record-level sections belong to the first engine, except those titled "EXi2 …".
+        string[] engines = exi
+            ? ExiEngineOffsets.Select(o => o < recordSize && record + o < pcg.Data.Length
+                ? ExiEngines.Name(pcg.Data[record + o]) : "").ToArray()
+            : new[] { "HD-1", "HD-1" };
+
         var sections = new List<RecordSection>();
         foreach (var table in ParamTables.ProgramSections(exi))
         {
             if (Excluded(table.Name)) continue;
-            var values = Decode(pcg.Data, record, recordSize, table);
+            string owner = table.Name.StartsWith("EXi2 ", StringComparison.Ordinal) ? engines[1] : engines[0];
+            var values = Decode(pcg.Data, record, recordSize, table, owner);
             if (values.Count > 0) sections.Add(new RecordSection(table.Name, values));
         }
 
@@ -56,7 +64,7 @@ public static class RecordParams
                 int room = recordSize - ExiPayloadOffsets[slot];
                 foreach (var table in ParamTables.EngineSections(engine))
                 {
-                    var values = Decode(pcg.Data, payload, room, table);
+                    var values = Decode(pcg.Data, payload, room, table, engine);
                     if (values.Count > 0)
                         sections.Add(new RecordSection($"EXi{slot + 1} {engine}: {table.Name}", values));
                 }
@@ -76,16 +84,39 @@ public static class RecordParams
         || section.StartsWith("Total Effect", StringComparison.Ordinal)
         || section == "Tone Adjust";
 
-    private static List<ParamValue> Decode(byte[] data, long baseOffset, int room, ParamTable table)
+    private static List<ParamValue> Decode(byte[] data, long baseOffset, int room, ParamTable table,
+        string engine)
     {
         var values = new List<ParamValue>(table.Fields.Count);
         foreach (var field in table.Fields)
         {
             if (!Fits(field, data, baseOffset, room)) continue;
             long raw = field.Read(data, baseOffset);
-            values.Add(new ParamValue(field, raw, Format(field, raw)));
+            values.Add(new ParamValue(field, raw, SourceName(field, raw, engine) ?? Format(field, raw)));
         }
         return values;
+    }
+
+    /// <summary>
+    /// True for a field that picks a modulation source: "… Mod.Source" (what moves a setting)
+    /// and "Mod.1 Source" / "Mod.2 Source" (an oscillator's two pitch-modulation inputs).
+    /// </summary>
+    public static bool IsModulationSource(string field) =>
+        field.EndsWith("Mod.Source", StringComparison.Ordinal)
+        || (field.EndsWith(" Source", StringComparison.Ordinal)
+            && field.Length >= 12 && field[..^7] is var head
+            && head.Length >= 5 && head[^5..^1] == "Mod." && char.IsDigit(head[^1]));
+
+    /// <summary>
+    /// A modulation source by name ("LFO3", "EG 4", "Aftertouch") instead of its list index,
+    /// so a routing such as "vibrato faded in by an envelope" can be read off the sheet.
+    /// Null — leaving the plain number — for other fields and for ids the list doesn't know.
+    /// </summary>
+    private static string? SourceName(ParamField field, long raw, string engine)
+    {
+        if (!IsModulationSource(field.Name) || raw < 0 || raw > int.MaxValue) return null;
+        if (raw == 0) return "Off";
+        return ParamTables.AmsSource(engine, (int)raw);
     }
 
     private static bool Fits(ParamField field, byte[] data, long baseOffset, int room)
