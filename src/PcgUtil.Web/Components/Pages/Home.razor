@@ -2496,6 +2496,12 @@
             break;
         }
 
+        case View.Samples:
+        {
+            @SamplesPage
+            break;
+        }
+
         case View.Differences:
         {
             <h2 class="h5">Differences</h2>
@@ -3031,7 +3037,7 @@
 }
 
 @code {
-    enum View { Home, SetLists, Combis, Programs, Songs, Merge, SongKit, Copy, Differences, Usage, Duplicates, Search, AddSounds, Overview, Strings, Tree }
+    enum View { Home, SetLists, Combis, Programs, Songs, Merge, SongKit, Samples, Copy, Differences, Usage, Duplicates, Search, AddSounds, Overview, Strings, Tree }
     enum UsageSort { BankNumber, Name, MostUsed }
     enum CrossKind { Programs, Combis, SetListSlots }
 
@@ -3477,6 +3483,222 @@
     bool _showAdvanced;
     bool _showMoreCards;
 
+    // ----- Samples: add a WAV or MP3 to a user sample bank on disk -----
+
+    string? _sbName;                 // bank name = the index files' base name
+    byte[]? _sbSampling, _sbUserBank; // the two index files, as they stand after any adds
+    SampleBankIndex? _sbIndex;
+    int _sbOriginalCount;            // multisamples the bank held when it was opened
+    readonly List<SampleBankFile> _sbNewFiles = new();
+    readonly List<string> _sbAdded = new();
+    string _sbNewName = "";
+    string? _sbError;
+    string? _sbStatus;
+    bool _sbBusy;
+    int _sbBankInputSeq;
+
+    sealed record SampleRead(bool Ok, string? Error, string? Name, long Bytes, bool Decoded);
+
+    async Task OnSampleBankFiles(InputFileChangeEventArgs e)
+    {
+        _sbError = null;
+        _sbStatus = null;
+        try
+        {
+            var files = e.GetMultipleFiles(8);
+            var user = files.FirstOrDefault(f => f.Name.EndsWith("_UserBank.KSC", StringComparison.OrdinalIgnoreCase));
+            if (user is null)
+            {
+                _sbError = "Pick both index files together: Name.KSC and Name_UserBank.KSC.";
+                return;
+            }
+            string name = user.Name[..^"_UserBank.KSC".Length];
+            var plain = files.FirstOrDefault(f => string.Equals(f.Name, name + ".KSC", StringComparison.OrdinalIgnoreCase));
+            if (plain is null)
+            {
+                _sbError = $"{user.Name} needs its partner {name}.KSC — pick both files together.";
+                return;
+            }
+            byte[] sampling = await ReadSmallFile(plain), userBank = await ReadSmallFile(user);
+            var index = SampleBank.ReadIndex(name, sampling, userBank);
+            (_sbName, _sbSampling, _sbUserBank, _sbIndex) = (name, sampling, userBank, index);
+            _sbOriginalCount = index.Multisamples.Count;
+            _sbNewFiles.Clear();
+            _sbAdded.Clear();
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            _sbError = ex.Message;
+        }
+        finally
+        {
+            _sbBankInputSeq++; // a fresh input, so picking the same files again still fires
+        }
+    }
+
+    static async Task<byte[]> ReadSmallFile(IBrowserFile file)
+    {
+        await using var stream = file.OpenReadStream(8 * 1024 * 1024);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer);
+        return buffer.ToArray();
+    }
+
+    async Task AddSampleAsync()
+    {
+        if (_sbIndex is null || _sbSampling is null || _sbUserBank is null || _sbName is null || _sbBusy) return;
+        _sbError = null;
+        _sbStatus = "Reading the sound…";
+        _sbBusy = true;
+        StateHasChanged();
+        try
+        {
+            SampleAudio? audio = null;
+            SampleRead? read = null;
+            // A WAV is sent as it is. If it turns out to be a compressed kind the server
+            // can't read, the second pass has the browser decode it instead.
+            foreach (bool forceDecode in new[] { false, true })
+            {
+                read = await JS.InvokeAsync<SampleRead>("pcgSampleRead", "sample-file", forceDecode);
+                if (!read.Ok) { _sbError = read.Error ?? "That file could not be read."; return; }
+                var streamRef = await JS.InvokeAsync<IJSStreamReference>("pcgSampleStream");
+                await using var stream = await streamRef.OpenReadStreamAsync(read.Bytes + 1024);
+                using var buffer = new MemoryStream((int)read.Bytes);
+                await stream.CopyToAsync(buffer);
+                try { audio = WavReader.Read(buffer.ToArray()); break; }
+                catch (InvalidDataException) when (!read.Decoded) { }
+            }
+            if (audio is null || read is null) { _sbError = "That file could not be read as audio."; return; }
+
+            string sampleName = SampleBank.Clean(System.IO.Path.GetFileNameWithoutExtension(read.Name ?? ""));
+            int room = audio.Stereo ? SampleBank.MaxStereoNameLength : SampleBank.MaxNameLength;
+            if (sampleName.Length > room) sampleName = sampleName[..room];
+            string msName = SampleBank.Clean(_sbNewName);
+            if (msName.Length == 0) msName = sampleName;
+
+            var added = SampleBank.Add(_sbName, _sbSampling, _sbUserBank, msName, sampleName, audio);
+            _sbSampling = added.SamplingIndex;
+            _sbUserBank = added.UserBankIndex;
+            _sbIndex = SampleBank.ReadIndex(_sbName, _sbSampling, _sbUserBank);
+            _sbNewFiles.AddRange(added.NewFiles);
+            string numbers = added.Stereo
+                ? $"multisamples {added.FirstMultisample:000} and {added.FirstMultisample + 1:000} (stereo)"
+                : $"multisample {added.FirstMultisample:000} (mono)";
+            _sbAdded.Add($"{added.MultisampleName} — {numbers}, {audio.Seconds:0.0} s at {audio.SampleRate / 1000.0:0.#} kHz"
+                + (read.Decoded ? ", converted to WAV" : ""));
+            _sbNewName = "";
+            _sbStatus = null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidDataException or JSException or IOException)
+        {
+            _sbError = ex is JSException ? "The browser could not hand over that file." : ex.Message;
+        }
+        finally
+        {
+            _sbBusy = false;
+            if (_sbError is not null) _sbStatus = null;
+            try { await JS.InvokeVoidAsync("pcgSampleRelease"); } catch (Exception) { }
+        }
+    }
+
+    async Task DownloadSampleBankZip()
+    {
+        if (_sbName is null || _sbSampling is null || _sbUserBank is null || _sbNewFiles.Count == 0) return;
+        var zip = SampleBank.ToZip(_sbName, _sbSampling, _sbUserBank, _sbNewFiles);
+        await SaveBytes($"{_sbName}-update-{DateTime.Now:HHmm}.zip", zip, "application/zip");
+    }
+
+    private RenderFragment SamplesPage => __builder =>
+    {
+        <div style="max-width:52rem">
+            <h2 class="h4 mb-1">Add a sound to your sample bank</h2>
+            <p class="text-body-secondary small">
+                Turns a WAV or MP3 into a sample at the end of your bank. The bank keeps its ID and
+                nothing already in it is touched, so sounds that use it keep working.
+            </p>
+
+            <h3 class="h6 mt-4">1. Open your sample bank</h3>
+            <p class="small text-body-secondary mb-2">
+                From the folder that holds the bank, pick its two index files together:
+                <code>Name.KSC</code> and <code>Name_UserBank.KSC</code>. The sample folder itself isn't needed.
+            </p>
+            <label class="btn btn-sm @(_sbIndex is null ? "btn-primary" : "btn-outline-secondary") mb-2" @key="_sbBankInputSeq">
+                @(_sbIndex is null ? "Choose the two .KSC files" : "Open a different bank")
+                <InputFile OnChange="OnSampleBankFiles" multiple accept=".KSC,.ksc" class="d-none" />
+            </label>
+            @if (_sbIndex is { } bank)
+            {
+                <div class="border rounded p-3 mb-2">
+                    <div class="fw-semibold">@bank.Name</div>
+                    <div class="small text-body-secondary mb-2">
+                        @bank.Multisamples.Count multisample@(bank.Multisamples.Count == 1 ? "" : "s") · bank ID @bank.Uuid
+                    </div>
+                    <table class="table table-sm mb-0" id="sample-bank-list">
+                        <tbody>
+                            @foreach (var ms in bank.Multisamples)
+                            {
+                                <tr class="@(ms.Number >= _sbOriginalCount ? "table-success" : null)">
+                                    <td class="text-body-secondary" style="width:4rem">@ms.Number.ToString("000")</td>
+                                    <td style="white-space:pre">@ms.Name</td>
+                                    <td class="small text-body-secondary text-end">@(ms.Number >= _sbOriginalCount ? "new" : "")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3 class="h6 mt-4">2. Choose the sound</h3>
+                <div class="d-flex flex-wrap gap-2 align-items-end mb-2">
+                    <div>
+                        <label class="form-label small mb-1" for="sample-file">WAV, MP3, M4A or FLAC</label>
+                        <input type="file" id="sample-file" class="form-control form-control-sm"
+                               accept="audio/*,.wav,.mp3,.m4a,.flac,.aif,.aiff" disabled="@_sbBusy" />
+                    </div>
+                    <div>
+                        <label class="form-label small mb-1" for="sample-name">Name on the instrument (optional)</label>
+                        <input type="text" id="sample-name" class="form-control form-control-sm" style="width:16rem"
+                               maxlength="@SampleBank.MaxStereoNameLength" placeholder="Uses the file's name"
+                               @bind="_sbNewName" disabled="@_sbBusy" />
+                    </div>
+                    <button type="button" id="sample-add" class="btn btn-sm btn-primary" disabled="@_sbBusy" @onclick="AddSampleAsync">
+                        @(_sbBusy ? "Adding…" : "Add to the bank")
+                    </button>
+                </div>
+                <p class="small text-body-secondary mb-2">
+                    It plays at its normal pitch on every key. Names are up to 22 characters.
+                </p>
+            }
+            @if (_sbStatus is not null)
+            {
+                <div class="small text-body-secondary mb-2"><span class="spinner-border spinner-border-sm" role="status"></span> @_sbStatus</div>
+            }
+            @if (_sbError is not null)
+            {
+                <div class="alert alert-danger py-2 px-3 small" id="sample-error">@_sbError</div>
+            }
+
+            @if (_sbAdded.Count > 0 && _sbName is not null)
+            {
+                <h3 class="h6 mt-4">3. Download and copy to the instrument</h3>
+                <ul class="small mb-2" id="sample-added">
+                    @foreach (var line in _sbAdded)
+                    {
+                        <li>@line</li>
+                    }
+                </ul>
+                <button type="button" id="sample-download" class="btn btn-sm btn-success mb-3" @onclick="DownloadSampleBankZip">
+                    Download the update (.zip)
+                </button>
+                <ol class="small text-body-secondary mb-0">
+                    <li>Keep a copy of the bank as it is now, in case you want to go back.</li>
+                    <li>Extract the zip into the folder that holds <code>@(_sbName).KSC</code>, and let it replace the two index files. It adds the new sample files inside the <code>@_sbName</code> folder.</li>
+                    <li>Copy <code>@(_sbName).KSC</code>, <code>@(_sbName)_UserBank.KSC</code> and the <code>@_sbName</code> folder over the bank on the instrument's internal drive.</li>
+                    <li>Restart the instrument, or reload the bank from its startup sample list, then point a program's oscillator at the new multisample.</li>
+                </ol>
+            }
+        </div>
+    };
+
     // ----- Simple mode: the everyday jobs only; Advanced is the full app -----
 
     // On by default and remembered per browser (localStorage), like Browse|Edit.
@@ -3517,6 +3739,9 @@
         new TaskCardDef("Change a combi's layers",
             "Pick the program, volume and key range of each layer in a combi.",
             IconLayers, () => OpenForJob(View.Combis, edit: true)),
+        new TaskCardDef("Add a sound to your sample bank",
+            "Turn a WAV or MP3 into a sample: it joins the end of your bank, ready to load on the instrument.",
+            IconWave, () => _view = View.Samples),
         new TaskCardDef("Print for the gig",
             "Make a gig sheet for each song, or print a list of what's in the file.",
             IconPrinter, () => OpenForJob(View.SetLists, edit: false)),
@@ -3564,6 +3789,7 @@
     const string IconSetList = "<path fill-rule='evenodd' d='M5 11.5a.5.5 0 0 1 .5-.5h9a.5.5 0 0 1 0 1h-9a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h9a.5.5 0 0 1 0 1h-9a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h9a.5.5 0 0 1 0 1h-9a.5.5 0 0 1-.5-.5'/><path d='M1.713 11.865v-.474H2c.217 0 .363-.137.363-.317 0-.185-.158-.31-.361-.31-.223 0-.367.152-.373.31h-.59c.016-.467.373-.787.986-.787.588-.002.954.291.957.703a.595.595 0 0 1-.492.594v.033a.615.615 0 0 1 .569.631c.003.533-.502.8-1.051.8-.656 0-1-.37-1.008-.794h.582c.008.178.186.306.422.309.254 0 .424-.145.422-.35-.002-.195-.155-.348-.414-.348h-.3zm-.004-4.699h-.604v-.035c0-.408.295-.844.958-.844.583 0 .96.326.96.756 0 .389-.257.617-.476.848l-.537.572v.03h1.054V9H1.143v-.395l.957-.99c.138-.142.293-.304.293-.508 0-.18-.147-.32-.342-.32a.33.33 0 0 0-.342.338zM2.564 5h-.635V2.924h-.031l-.598.42v-.567l.629-.443h.635z'/>";
     const string IconBringIn = "<path fill-rule='evenodd' d='M3.5 6a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5v-8a.5.5 0 0 0-.5-.5h-2a.5.5 0 0 1 0-1h2A1.5 1.5 0 0 1 14 6.5v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 14.5v-8A1.5 1.5 0 0 1 3.5 5h2a.5.5 0 0 1 0 1z'/><path fill-rule='evenodd' d='M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z'/>";
     const string IconLayers = "<path d='M12 13c0 1.105-1.12 2-2.5 2S7 14.105 7 13s1.12-2 2.5-2 2.5.895 2.5 2'/><path fill-rule='evenodd' d='M12 3v10h-1V3z'/><path d='M11 2.82a1 1 0 0 1 .804-.98l3-.6A1 1 0 0 1 16 2.22V4l-5 1z'/><path fill-rule='evenodd' d='M0 11.5a.5.5 0 0 1 .5-.5H4a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5m0-4A.5.5 0 0 1 .5 7H8a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5m0-4A.5.5 0 0 1 .5 3H8a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5'/>";
+    const string IconWave = "<path fill-rule='evenodd' d='M8.5 2a.5.5 0 0 1 .5.5v11a.5.5 0 0 1-1 0v-11a.5.5 0 0 1 .5-.5m-2 2a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-1 0v-7a.5.5 0 0 1 .5-.5m4 0a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-1 0v-7a.5.5 0 0 1 .5-.5m-6 1.5A.5.5 0 0 1 5 6v4a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m8 0a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m-10 1A.5.5 0 0 1 3 7v2a.5.5 0 0 1-1 0V7a.5.5 0 0 1 .5-.5m12 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0V7a.5.5 0 0 1 .5-.5'/>";
     const string IconPrinter = "<path d='M2.5 8a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1'/><path d='M5 1a2 2 0 0 0-2 2v2H2a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1v1a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-1h1a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-1V3a2 2 0 0 0-2-2zM4 3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2H4zm1 5a2 2 0 0 0-2 2v1H2a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v-1a2 2 0 0 0-2-2zm7 2v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1'/>";
 
     // ----- Start page: task cards in musician language, each opening a workspace -----
@@ -3606,6 +3832,9 @@
             "Sort banks A–Z, push empty slots to the end, find duplicates and sounds nothing uses.",
             "<path d='M9.5 2.672a.5.5 0 1 0 1 0V.843a.5.5 0 0 0-1 0zm4.5.035A.5.5 0 0 0 13.293 2L12 3.293a.5.5 0 1 0 .707.707zM7.293 4A.5.5 0 1 0 8 3.293L6.707 2A.5.5 0 0 0 6 2.707zm-.621 2.5a.5.5 0 1 0 0-1H4.843a.5.5 0 1 0 0 1zm8.485 0a.5.5 0 1 0 0-1h-1.829a.5.5 0 0 0 0 1zM13.293 10A.5.5 0 1 0 14 9.293L12.707 8a.5.5 0 1 0-.707.707zM9.5 11.157a.5.5 0 0 0 1 0V9.328a.5.5 0 0 0-1 0zm1.854-5.097a.5.5 0 0 0 0-.706l-.708-.708a.5.5 0 0 0-.707 0L8.646 5.94a.5.5 0 0 0 0 .707l.708.708a.5.5 0 0 0 .707 0l1.293-1.293Zm-3 3a.5.5 0 0 0 0-.706l-.708-.708a.5.5 0 0 0-.707 0L.646 13.94a.5.5 0 0 0 0 .707l.708.708a.5.5 0 0 0 .707 0z'/>",
             () => _view = View.Usage),
+        new TaskCardDef("Add a sound to your sample bank",
+            "Turn a WAV or MP3 into a sample at the end of your bank.",
+            IconWave, () => _view = View.Samples),
         new TaskCardDef("Compare two backups",
             "See exactly what changed between this file and an older one.",
             "<path fill-rule='evenodd' d='M1 11.5a.5.5 0 0 0 .5.5h11.793l-3.147 3.146a.5.5 0 0 0 .708.708l4-4a.5.5 0 0 0 0-.708l-4-4a.5.5 0 0 0-.708.708L13.293 11H1.5a.5.5 0 0 0-.5.5m14-7a.5.5 0 0 1-.5.5H2.707l3.147 3.146a.5.5 0 1 1-.708.708l-4-4a.5.5 0 0 1 0-.708l4-4a.5.5 0 1 1 .708.708L2.707 4H14.5a.5.5 0 0 1 .5.5'/>",
@@ -3864,6 +4093,7 @@
         View.Songs => "Songs",
         View.Merge => "Merge",
         View.SongKit => "Song Kit",
+        View.Samples => "Samples",
         View.AddSounds => "Add sounds",
         View.Overview => "File info",
         View.SetLists => "Set Lists",

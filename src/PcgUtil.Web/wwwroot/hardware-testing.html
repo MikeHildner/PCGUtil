@@ -415,6 +415,21 @@
     </ul>
   </section>
 
+  <section>
+    <h2>29. Add a sound to a sample bank <span class="hint">WAV or MP3 in, sample out</span></h2>
+    <p class="hint">The <strong>Samples</strong> tab turns a WAV or MP3 into a sample at the end of a user
+    sample bank. Open the bank's two index files (<code>Name.KSC</code> and <code>Name_UserBank.KSC</code>),
+    choose the sound, and download a zip with the two updated index files plus the new sample files.
+    Nothing already in the bank is rewritten and the bank keeps its ID. Keep a copy of the bank first.</p>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Add a WAV, extract the zip over the bank, copy it to the instrument and reload it: the new multisample is listed after the existing ones, under the name you gave it.</span></label></li>
+      <li><label><input type="checkbox"><span>Point a program's oscillator at the new multisample: it plays at normal pitch on any key, in stereo, from start to end.</span></label></li>
+      <li><label><input type="checkbox"><span>A program that used the bank before still plays its sample.</span></label></li>
+      <li><label><input type="checkbox"><span>Add an MP3: it loads and plays the same way.</span></label></li>
+      <li><label><input type="checkbox"><span>Add a mono WAV: it appears as a single mono multisample and plays.</span></label></li>
+    </ul>
+  </section>
+
   <div class="note warn">
     <strong>Known limitation.</strong> If you <em>overwrite</em> a program a song track uses (paste or
     clear, rather than move it), the track keeps its slot and will play whatever now lives there —

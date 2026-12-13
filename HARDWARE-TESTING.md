@@ -15,7 +15,7 @@ reordering, deep merges, song retargeting, program-effect copies, and rule-based
 Outstanding: **§21, §22 and §23** — the read-only readouts (effect settings, program settings,
 the gig sheet). Nothing there writes to a file; what they need is a compare against the
 instrument's own screens. Also **§24** (Song Kit), **§25** (set-list names in the file
-browser) **§26** (bank type change), **§27** (deep copy keeping this file's
+browser) **§26** (bank type change), **§29** (add a sound to a sample bank), **§27** (deep copy keeping this file's
 version) and **§28** (one volume for a whole set list), which write and still need their
 instrument pass.
 
@@ -470,8 +470,29 @@ volume changes; names, sounds, colours, transpose and hold times stay.
 - [ ] Set a list to a value other than 127, load, and open three of its slots on the
       instrument: each shows that volume and sounds quieter than before.
 - [ ] A slot in a different set list still shows its old volume.
-- [ ] With **and empty slots** ticked: assign a sound to an empty slot on the instrument and
-      check which volume it shows.
+- [x] With **and empty slots** ticked: assign a sound to an empty slot on the instrument and
+      check which volume it shows. *(2026-12-11: a slot added on the instrument came back at 95.)*
+
+## 29. Add a sound to a user sample bank
+Status: **stereo WAV confirmed on hardware 2026-12-13** (a bank this page added to was loaded, the new sound played from a program, and the sounds already in the bank kept working); MP3 and mono are still open. The
+**Samples** tab (and the Simple-mode card "Add a sound to your sample bank") turns a WAV or
+MP3 into a sample at the end of a user sample bank. You open the bank's two index files
+(`Name.KSC` and `Name_UserBank.KSC`), choose the sound, and download a zip holding the two
+updated index files plus the new multisample and sample files. Nothing already in the bank is
+rewritten and the bank keeps its ID, so programs that use it stay linked. A stereo sound
+becomes two multisamples (-L and -R); a WAV's samples go in untouched, and other formats are
+converted to 16-bit at 44.1 kHz.
+
+The writer was checked against a bank the instrument wrote: starting from the bank as it was
+before, adding the same WAV under the same name produced all six files byte-for-byte.
+- [x] Keep a copy of the bank. Add a WAV, extract the zip over the bank, copy it to the
+      instrument's internal drive, and reload it: the new multisample is listed after the
+      existing ones, under the name you gave it.
+- [x] Point a program's oscillator at the new multisample (stereo): it plays at normal pitch
+      on any key, in stereo, from the first sample to the last.
+- [x] A program that used the bank before still plays its sample.
+- [ ] Add an MP3: it loads and plays the same way.
+- [ ] Add a mono WAV: it appears as a single mono multisample and plays.
 
 ## Known limitation
 - A song track whose program was **overwritten** (paste/clear, not moved) keeps pointing at
