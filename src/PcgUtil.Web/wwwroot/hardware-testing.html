@@ -430,6 +430,20 @@
     </ul>
   </section>
 
+  <section>
+    <h2>30. Make room for an insert effect <span class="hint">an empty slot where you need one</span></h2>
+    <p class="hint">In the Combis tab, Edit mode, a combi's Timbres panel has <strong>Make room for an effect</strong>.
+    Choose a place and the insert effects from there down slide one slot later, leaving an empty slot.
+    Chains and each layer's routing follow the moved effects, so nothing should sound different.
+    The new effect itself is added on the instrument.</p>
+    <ul class="checks">
+      <li><label><input type="checkbox"><span>Free the slot after the last effect of a chain whose next slot is in use, and load the file: the slot is empty, and the effects that were after it are each one slot later with the same settings.</span></label></li>
+      <li><label><input type="checkbox"><span>Every layer of the combi sounds as it did before, including the ones whose chains moved.</span></label></li>
+      <li><label><input type="checkbox"><span>Put an effect in the freed slot and chain the previous one into it: it works as a normal chain.</span></label></li>
+      <li><label><input type="checkbox"><span>A drum layer that uses its kit's own bus settings still sounds the same.</span></label></li>
+    </ul>
+  </section>
+
   <div class="note warn">
     <strong>Known limitation.</strong> If you <em>overwrite</em> a program a song track uses (paste or
     clear, rather than move it), the track keeps its slot and will play whatever now lives there —

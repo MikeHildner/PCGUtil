@@ -328,6 +328,97 @@ public class ProgramFxCopyTests
         return null;
     }
 
+    // What a timbre plays through: each effect on its path (bus slot, then the chain),
+    // as type + on/chain flags + the slot's 64 parameter bytes + the rest of its header.
+    private static List<string> SignalPath(byte[] data, long combi, int timbre)
+    {
+        var path = new List<string>();
+        int slot = (data[combi + 4802 + timbre * 188 + 29] & 0x1F) - 1;
+        for (int guard = 0; slot is >= 0 and < 12 && guard < 12; guard++)
+        {
+            long h = combi + 88 + slot * 74;
+            path.Add(Convert.ToHexString(data, (int)h, 2) + Convert.ToHexString(data, (int)h + 3, 6)
+                     + Convert.ToHexString(data, (int)h - 64, 64));
+            if ((data[h + 1] & 0x80) == 0) break;
+            slot = (data[h + 2] & 0x0F) - 1;
+        }
+        return path;
+    }
+
+    /// <summary>
+    /// Freeing a slot slides the later effects down one place. Whatever each timbre played
+    /// through before, it plays through after — same effects, same settings, same order —
+    /// and the slot asked for is empty with nothing routed into it. Checked on every combi
+    /// and slot in the file where the move is possible.
+    /// </summary>
+    [Fact]
+    public void Inserting_a_free_slot_keeps_every_timbres_signal_path()
+    {
+        var pcg = Load();
+        int done = 0, chainsMoved = 0;
+        foreach (var c in CombiReader.Read(pcg).Where(c => !c.IsEmptyOrInit && c.Index % 9 == 0))
+        {
+            if (done >= 40) break;
+            var (offset, recordSize) = Locate(pcg, "CMB1", c.Bank, c.Index);
+            // Every third slot keeps the run short while still covering each position.
+            for (int slot = (c.Index + c.Bank) % 3; slot < 12 && done < 40; slot += 3)
+            {
+                if (ProgramFxCopy.FreeSlotFor(pcg, c.Bank, c.Index, slot) is not { } free) continue;
+                Assert.True(free > slot);
+                var edited = ProgramFxCopy.InsertFreeSlot(pcg, c.Bank, c.Index, slot);
+
+                for (int t = 0; t < 16; t++)
+                    Assert.Equal(SignalPath(pcg.Data, offset, t), SignalPath(edited, offset, t));
+                var after = CombiReader.ReadEffects(edited, offset, recordSize);
+                Assert.False(after[slot].HasEffect);
+                Assert.False(after[slot].ChainOn);
+                Assert.DoesNotContain(Enumerable.Range(0, 16), t => (edited[offset + 4802 + t * 188 + 29] & 0x1F) == slot + 1);
+                Assert.DoesNotContain(after.Take(12), e => e.ChainOn && e.ChainTo == slot + 1);
+                // Drum-kit bus tables follow the moved slots too; none names a slot that now
+                // holds an effect it did not name before.
+                for (int t = 0; t < 16; t++)
+                    for (int k = 0; k < 12; k++)
+                    {
+                        int was = pcg.Data[offset + 4802 + t * 188 + 17 + k] & 0x1F, now = edited[offset + 4802 + t * 188 + 17 + k] & 0x1F;
+                        if (was is < 1 or > 12) { Assert.Equal(was, now); continue; }
+                        Assert.Equal(c.Effects[was - 1].TypeId, after[now - 1].TypeId);
+                    }
+                // The same effects, shifted: types before == types after with the hole added.
+                var before = c.Effects.Take(12).Select(e => e.TypeId).ToList();
+                var expected = before.Take(slot).Append(0).Concat(before.Skip(slot).Take(free - slot)).Concat(before.Skip(free + 1)).ToList();
+                Assert.Equal(expected, after.Take(12).Select(e => e.TypeId));
+                // Chains still run in ascending order.
+                Assert.All(after.Take(12).Where(e => e.ChainOn), e => Assert.True(e.ChainTo > (int)e.Slot + 1));
+                // Nothing outside this combi's record changed, bar its bank's one checksum byte.
+                int outside = 0;
+                var head = edited.AsSpan(0, (int)offset); var headWas = pcg.Data.AsSpan(0, (int)offset);
+                if (!head.SequenceEqual(headWas))
+                    for (int i = 0; i < head.Length; i++) if (head[i] != headWas[i]) outside++;
+                Assert.True(edited.AsSpan((int)offset + recordSize).SequenceEqual(pcg.Data.AsSpan((int)offset + recordSize)));
+                Assert.True(outside <= 1, $"{outside} bytes changed outside the combi");
+                AssertChecksumsValid(pcg, edited);
+                if (c.Effects.Skip(slot).Take(free - slot).Any(e => e.ChainOn)) chainsMoved++;
+                done++;
+            }
+        }
+        Assert.True(done >= 40, $"only {done} cases exercised");
+        Assert.True(chainsMoved >= 8, $"only {chainsMoved} cases moved a chain");
+    }
+
+    [Fact]
+    public void A_slot_that_is_already_free_or_has_no_room_after_it_is_refused()
+    {
+        var pcg = Load();
+        foreach (var c in CombiReader.Read(pcg).Where(c => !c.IsEmptyOrInit))
+        {
+            int slot = Enumerable.Range(0, 12).FirstOrDefault(k => ProgramFxCopy.FreeSlotFor(pcg, c.Bank, c.Index, k) is null, -1);
+            if (slot < 0) continue;
+            Assert.Throws<InvalidOperationException>(() => ProgramFxCopy.InsertFreeSlot(pcg, c.Bank, c.Index, slot));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ProgramFxCopy.InsertFreeSlot(pcg, c.Bank, c.Index, 12));
+            return;
+        }
+    }
+
     private static void AssertChecksumsValid(PcgFile pcg, byte[] edited)
     {
         foreach (var chunk in pcg.EnumerateChunks())

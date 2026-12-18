@@ -506,3 +506,18 @@ before, adding the same WAV under the same name produced all six files byte-for-
 ## Pass criteria
 The edited `.PCG` loads cleanly, and **every patch and reference recalls the same sound as
 before** — only the positions you intentionally changed should differ.
+
+## 30. Make room for an insert effect
+Status: **confirmed on hardware 2026-12-17** (a slot freed after a two-effect chain; the moved three-effect chain and the new effect added on the instrument worked as intended); a drum layer using its kit's own buses is still open. In the Combis tab, Edit mode, a combi's Timbres
+panel has "Make room for an effect": choose a place ("after IFX4 …") and the insert effects
+from there down slide one slot later, into the next free slot, leaving an empty slot where you
+asked. Chain links, each timbre's bus, and the drum-kit bus tables follow the moved effects, so
+every layer plays through the same effects as before. It is for adding an effect to the end of
+a chain when the next slot is taken; the new effect itself is added on the instrument.
+- [x] Free the slot after the last effect of a chain whose next slot is in use, load the file:
+      the slot is empty, and the effects that were after it are each one slot later with the
+      same settings.
+- [x] Every layer of the combi sounds as it did before, including the ones whose chains moved.
+- [x] On the instrument, put an effect in the freed slot and chain the previous one into it:
+      it works as a normal chain.
+- [ ] A drum layer that uses its kit's own bus settings still sounds the same.

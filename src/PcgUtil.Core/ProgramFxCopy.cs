@@ -248,6 +248,100 @@ public static class ProgramFxCopy
         return PcgEditor.Finalized(pcg, data);
     }
 
+    /// <summary>
+    /// The insert slot (0-based) that <see cref="InsertFreeSlot"/> would consume to free
+    /// <paramref name="ifxSlot"/>: the first slot at or after it that holds no effect, starts
+    /// no chain, and has nothing routed or chained into it. Null when there is none, and when
+    /// the slot asked for is itself already that free slot.
+    /// </summary>
+    public static int? FreeSlotFor(PcgFile pcg, int combiBank, int combiIndex, int ifxSlot)
+    {
+        ArgumentNullException.ThrowIfNull(pcg);
+        if (ifxSlot is < 0 or >= CombiReader.IfxCount) return null;
+        var (combiOffset, combiSize) = PcgEditor.LocateCombi(pcg, combiBank, combiIndex);
+        var effects = CombiReader.ReadEffects(pcg.Data, combiOffset, combiSize);
+        for (int k = ifxSlot; k < CombiReader.IfxCount; k++)
+        {
+            if (effects[k].HasEffect || effects[k].ChainOn) continue;
+            if (effects.Take(CombiReader.IfxCount).Any(e => e.ChainOn && e.ChainTo == k + 1)) continue;
+            if (RoutedInto(pcg.Data, combiOffset, k)) continue;
+            return k == ifxSlot ? null : k;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Opens an empty insert slot at <paramref name="ifxSlot"/> by sliding the effects from
+    /// there down one place, into the next free slot. Everything that names a moved slot by
+    /// number follows it — chain links, each timbre's bus, and drum-kit bus tables — so every
+    /// layer plays through the same effects as before, one slot later. Used to make room for
+    /// a new effect at the end of a chain whose next slot is taken.
+    /// </summary>
+    public static byte[] InsertFreeSlot(PcgFile pcg, int combiBank, int combiIndex, int ifxSlot)
+    {
+        ArgumentNullException.ThrowIfNull(pcg);
+        if (ifxSlot is < 0 or >= CombiReader.IfxCount)
+            throw new ArgumentOutOfRangeException(nameof(ifxSlot), ifxSlot, "Insert slots are 0–11.");
+        if (FreeSlotFor(pcg, combiBank, combiIndex, ifxSlot) is not { } free)
+            throw new InvalidOperationException(
+                $"IFX{ifxSlot + 1} is already free, or there is no free insert slot after it to slide into.");
+
+        var (combiOffset, _) = PcgEditor.LocateCombi(pcg, combiBank, combiIndex);
+        var data = (byte[])pcg.Data.Clone();
+        long Header(int k) => combiOffset + CombiReader.IfxBase + (long)k * CombiReader.IfxStride;
+        long Params(int k) => combiOffset + EffectParams.ParamBase((EffectSlot)k);
+
+        // Slide ifxSlot..free-1 down by one, last first. A slot is its 9-byte header plus the
+        // 64-byte parameter area that sits before that header.
+        for (int k = free - 1; k >= ifxSlot; k--)
+        {
+            Array.Copy(data, Header(k), data, Header(k + 1), 9);
+            Array.Copy(data, Params(k), data, Params(k + 1), EffectParams.ParamAreaBeforeHeader);
+        }
+        WriteEmptySlotPattern(pcg, data, Header(ifxSlot), Params(ifxSlot), ifxSlot);
+
+        // 1-based slot numbers ifxSlot+1 .. free named the slots that moved; each is now one higher.
+        int Moved(int number) => number >= ifxSlot + 1 && number <= free ? number + 1 : number;
+        for (int k = 0; k < CombiReader.IfxCount; k++)
+        {
+            long link = Header(k) + CombiReader.FxChainToOffset;
+            bool chained = (data[Header(k) + 1] & CombiReader.FxChainBit) != 0;
+            int target = data[link] & 0x0F;
+            // An unchained slot keeps the "next slot" default in this field.
+            int next = k == ifxSlot || (!chained && k > ifxSlot && k <= free)
+                ? (k + 2 <= CombiReader.IfxCount ? k + 2 : 0)
+                : chained ? Moved(target) : target;
+            data[link] = (byte)((data[link] & 0xF0) | (next & 0x0F));
+        }
+        for (int t = 0; t < CombiReader.TimbresPerCombi; t++)
+        {
+            long tOff = combiOffset + CombiReader.TimbresOffset + (long)t * CombiReader.TimbreStride;
+            byte routing = data[tOff + TimbreRoutingOffset];
+            data[tOff + TimbreRoutingOffset] = (byte)((routing & 0xE0) | (Moved(routing & 0x1F) & 0x1F));
+            // A drum kit's own buses go through this table. One that named the slot just
+            // consumed was passing through an empty slot; the new empty slot keeps it that way.
+            for (int k = 0; k < CombiReader.IfxCount; k++)
+            {
+                byte bus = data[tOff + TimbreDkitPatchOffset + k];
+                int number = bus & 0x1F;
+                number = number == free + 1 ? ifxSlot + 1 : Moved(number);
+                data[tOff + TimbreDkitPatchOffset + k] = (byte)((bus & 0xE0) | (number & 0x1F));
+            }
+        }
+        return PcgEditor.Finalized(pcg, data);
+    }
+
+    /// <summary>True when some timbre's bus names the slot.</summary>
+    private static bool RoutedInto(byte[] data, long combiOffset, int ifxSlot)
+    {
+        for (int t = 0; t < CombiReader.TimbresPerCombi; t++)
+        {
+            long tOff = combiOffset + CombiReader.TimbresOffset + (long)t * CombiReader.TimbreStride;
+            if ((data[tOff + TimbreRoutingOffset] & 0x1F) == ifxSlot + BusIfxFirst) return true;
+        }
+        return false;
+    }
+
     // The empty pattern is taken from a real empty slot in the same file — the instrument's
     // own idea of "no effect here" — rather than synthesized: its 9-byte header AND its
     // 64-byte parameter area (which sits before the header — probe-proven geometry).

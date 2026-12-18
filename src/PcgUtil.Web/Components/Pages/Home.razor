@@ -4988,6 +4988,25 @@
         }
     }
 
+    // "Make room" picker: which combi it belongs to and the insert slot (0-based) to free.
+    (int Bank, int Index, int Slot)? _fxRoom;
+
+    void FreeIfxSlot(Combi combi)
+    {
+        if (_pcg is null || _fxRoom is not { } room || room.Bank != combi.Bank || room.Index != combi.Index) return;
+        try
+        {
+            ApplyEdit(ProgramFxCopy.InsertFreeSlot(_pcg, combi.Bank, combi.Index, room.Slot),
+                $"Free IFX{room.Slot + 1}");
+            _fxRoom = null;
+            _fxNotice = null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _fxNotice = ex.Message;
+        }
+    }
+
     void ClearIfx(Combi combi, int slot)
     {
         if (_pcg is null) return;
@@ -5921,6 +5940,30 @@
                 </span>
             }
         </div>
+        @if (editable && _pcg is not null)
+        {
+            var roomSlots = Enumerable.Range(0, 12)
+                .Where(k => ProgramFxCopy.FreeSlotFor(_pcg, combi.Bank, combi.Index, k) is not null).ToList();
+            @if (roomSlots.Count > 0)
+            {
+                var picked = _fxRoom is { } r && r.Bank == combi.Bank && r.Index == combi.Index ? r.Slot : -1;
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2" style="max-width:52rem">
+                    <label class="small text-body-secondary" for="fx-room-@combi.Bank-@combi.Index"
+                           title="Slides the later insert effects down one slot. Chains and each layer's routing follow, so nothing sounds different.">Make room for an effect:</label>
+                    <select id="fx-room-@combi.Bank-@combi.Index" class="form-select form-select-sm w-auto"
+                            @onchange="e => _fxRoom = int.TryParse(e.Value?.ToString(), out var v) && v >= 0 ? (combi.Bank, combi.Index, v) : null">
+                        <option value="-1" selected="@(picked < 0)">Choose where…</option>
+                        @foreach (var k in roomSlots)
+                        {
+                            var prev = k > 0 ? combi.Effects[k - 1] : null;
+                            <option value="@k" selected="@(picked == k)">@(prev is null ? "before IFX1" : $"after {prev.Label} {(prev.HasEffect ? prev.TypeName : "(empty)")}")</option>
+                        }
+                    </select>
+                    <button type="button" class="btn btn-sm btn-outline-primary" disabled="@(picked < 0)"
+                            @onclick="() => FreeIfxSlot(combi)">@(picked < 0 ? "Free a slot" : $"Free IFX{picked + 1}")</button>
+                </div>
+            }
+        }
         @if (_fxSheet is { ForProgram: false } sheet && sheet.Bank == combi.Bank && sheet.Index == combi.Index)
         {
             @EffectSheet(combi.Effects[(int)sheet.Slot],
