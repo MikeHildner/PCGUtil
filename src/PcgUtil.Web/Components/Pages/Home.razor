@@ -3619,8 +3619,12 @@
 
             <h3 class="h6 mt-4">1. Open your sample bank</h3>
             <p class="small text-body-secondary mb-2">
-                From the folder that holds the bank, pick its two index files together:
-                <code>Name.KSC</code> and <code>Name_UserBank.KSC</code>. The sample folder itself isn't needed.
+                A bank is three pieces that sit side by side: <code>Name.KSC</code>,
+                <code>Name_UserBank.KSC</code> and a folder called <code>Name</code>. Copy all three from
+                the instrument's internal drive to your computer first. You'll need the folder at the end.
+            </p>
+            <p class="small text-body-secondary mb-2">
+                Then pick the two <code>.KSC</code> files here, together.
             </p>
             <label class="btn btn-sm @(_sbIndex is null ? "btn-primary" : "btn-outline-secondary") mb-2" @key="_sbBankInputSeq">
                 @(_sbIndex is null ? "Choose the two .KSC files" : "Open a different bank")
@@ -3690,9 +3694,9 @@
                     Download the update (.zip)
                 </button>
                 <ol class="small text-body-secondary mb-0">
-                    <li>Keep a copy of the bank as it is now, in case you want to go back.</li>
-                    <li>Extract the zip into the folder that holds <code>@(_sbName).KSC</code>, and let it replace the two index files. It adds the new sample files inside the <code>@_sbName</code> folder.</li>
-                    <li>Copy <code>@(_sbName).KSC</code>, <code>@(_sbName)_UserBank.KSC</code> and the <code>@_sbName</code> folder over the bank on the instrument's internal drive.</li>
+                    <li>The zip holds only what changed: the two index files and the new sample files. It goes on top of your copy of the bank, so keep a second copy of the bank as it is now in case you want to go back.</li>
+                    <li>Extract the zip into the folder that holds <code>@(_sbName).KSC</code>, <code>@(_sbName)_UserBank.KSC</code> and the <code>@_sbName</code> folder. Let it replace the two <code>.KSC</code> files; the new sample files land inside the <code>@_sbName</code> folder next to the ones already there.</li>
+                    <li>On the instrument's internal drive, delete the old three pieces, then copy your three in. The instrument won't copy over files that already exist.</li>
                     <li>Restart the instrument, or reload the bank from its startup sample list, then point a program's oscillator at the new multisample.</li>
                 </ol>
             }
